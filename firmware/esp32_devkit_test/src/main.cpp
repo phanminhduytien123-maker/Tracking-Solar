@@ -30,7 +30,7 @@
 #include <esp_system.h>
 #include <float.h>
 
-#define CURRENT_FIRMWARE_VERSION "2.3.11"
+#define CURRENT_FIRMWARE_VERSION "2.3.12"
 #define MANUAL_SERIAL_TEST_MODE 0
 
 #include <FastAccelStepper.h>
@@ -1135,6 +1135,49 @@ uint32_t getRtcEpochUTC7() {
     epoch -= (7 * 3600);
   }
   return (uint32_t)epoch;
+}
+
+bool ntpConfiguredEsp1 = false;
+bool ntpRtcSyncedOnce = false;
+unsigned long lastNtpSyncAttemptMs = 0;
+
+bool syncDs3231FromNtp(bool waitShort = false) {
+  if (WiFi.status() != WL_CONNECTED) return false;
+  if (!ntpConfiguredEsp1) {
+    // Giu TZ=UTC+0 de mktime() trong getRtcEpochUTC7() khong bi tru 7h hai lan
+    configTime(0, 0, "pool.ntp.org", "time.nist.gov", "time.google.com");
+    ntpConfiguredEsp1 = true;
+  }
+  if (waitShort && time(nullptr) < 1700000000L) {
+    unsigned long waitStart = millis();
+    while (time(nullptr) < 1700000000L && (millis() - waitStart < 2500UL)) {
+      esp_task_wdt_reset();
+      delay(50);
+    }
+  }
+  time_t utcNow = time(nullptr);
+  if (utcNow < 1700000000L) return false;
+
+  time_t vnNow = utcNow + 7L * 3600L;
+  struct tm vnTm;
+  gmtime_r(&vnNow, &vnTm);
+
+  int y = 0, m = 0, d = 0, hh = 0, mm = 0, ss = 0;
+  float tC = 0.0f;
+  bool readOk = readDS3231(y, m, d, hh, mm, ss, tC);
+  uint32_t rtcEpoch = readOk ? getRtcEpochUTC7() : 0;
+
+  if (!readOk || y < 2025 || labs((long)utcNow - (long)rtcEpoch) > 5L) {
+    if (writeDS3231(vnTm.tm_year + 1900, vnTm.tm_mon + 1, vnTm.tm_mday,
+                    vnTm.tm_hour, vnTm.tm_min, vnTm.tm_sec)) {
+      Serial.printf(">> [NTP->DS3231 OK] Da dong bo gio VN (UTC+7): %02d:%02d:%02d %02d/%02d/%04d\n",
+                    vnTm.tm_hour, vnTm.tm_min, vnTm.tm_sec,
+                    vnTm.tm_mday, vnTm.tm_mon + 1, vnTm.tm_year + 1900);
+    }
+  }
+  ntpRtcSyncedOnce = true;
+  lastNtpSyncAttemptMs = millis();
+  return true;
 }
 
 // =========================================================================
@@ -3302,6 +3345,12 @@ void executeCloudFOTA(const String &fotaUrl, const String &targetVersion) {
   otaStatus.set("error", "");
   safeSetJsonFbdo("/solar/ota", &otaStatus);
 
+  // Giai phong BearSSL cache cua fbdo truoc khi tai HTTPUpdate
+  if (fbdoMutex && xSemaphoreTake(fbdoMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+    fbdo.clear();
+    xSemaphoreGive(fbdoMutex);
+  }
+
   // 3. Cau hinh HTTPUpdate
   httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   httpUpdate.rebootOnUpdate(false); // Tu reboot thu cong sau khi luu trang thai len Firebase
@@ -5245,6 +5294,7 @@ void setup() {
   if (WiFi.status() == WL_CONNECTED) {
     Serial.printf("\n>> [WIFI OK] Da ket noi! IP: %s\n",
                   WiFi.localIP().toString().c_str());
+    syncDs3231FromNtp(true);
   } else {
     Serial.println(
         "\n>> [WIFI WAIT] Dang tiep tuc ket noi ngam trong background...");
@@ -6785,8 +6835,15 @@ void loop() {
 #if !MANUAL_SERIAL_TEST_MODE
   static unsigned long lastNightCheckMs = 0;
   rtcWdtStage = 2;
-  if (!isTestSleepMode && !isEmergencyCoverActive && (millis() - lastNightCheckMs >= 3000)) {
+  if (!otaInProgress && !isTestSleepMode && !isEmergencyCoverActive && (millis() - lastNightCheckMs >= 3000)) {
     lastNightCheckMs = millis();
+    if (WiFi.status() == WL_CONNECTED) {
+      if ((!ntpRtcSyncedOnce && (millis() - lastNtpSyncAttemptMs >= 15000UL)) ||
+          (ntpRtcSyncedOnce && (millis() - lastNtpSyncAttemptMs >= 21600000UL))) {
+        lastNtpSyncAttemptMs = millis();
+        syncDs3231FromNtp(false);
+      }
+    }
     updateEsp2PowerBySchedule();
     if (!remoteManualOverride) {
       int curY = 0, curM = 0, curD = 0, curH = 0, curMin = 0, curS = 0;
