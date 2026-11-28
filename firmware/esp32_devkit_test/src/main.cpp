@@ -30,7 +30,7 @@
 #include <esp_system.h>
 #include <float.h>
 
-#define CURRENT_FIRMWARE_VERSION "2.3.9"
+#define CURRENT_FIRMWARE_VERSION "2.3.10"
 #define MANUAL_SERIAL_TEST_MODE 0
 
 #include <FastAccelStepper.h>
@@ -408,12 +408,12 @@ inline float getPulsesPerCount() {
 }
 
 // =========================================================================
-// ĐỘNG HỌC VÍT ME BƯỚC 8MM TRỤC 2 (Tỉ số 1:3, DM556 = 1600 xung/vòng, Encoder 600 PPR 4X đồng trục vít me)
+// ĐỘNG HỌC VÍT ME BƯỚC 8MM TRỤC 2 (Tỉ số 1:3, DM556 = 25600 xung/vòng, Encoder 600 PPR 4X đồng trục vít me)
 // =========================================================================
 // Quy ước tiltSignedDeg: +60.0° = nghiêng 60° về phía sáng (tại CTHT 2, Cnt = 0)
 //                         0.0° = nằm ngang phẳng (Zenith, Cnt = 44349)
 //                        -30.0° = nghiêng 30° về phía chiều (Cuối hành trình an toàn, Cnt = 66174)
-static const float EL_DM556_PULSES_PER_REV = 1600.0f; // ON 3, 7, 8 trên DM556 Trục 2
+static const float EL_DM556_PULSES_PER_REV = 25600.0f; // ON 1, 3, 8 trên DM556 Trục 2: 2.7A Peak, 25600 xung/vòng -> 32.0 xung/count
 static const float EL_GEAR_RATIO = 3.0f;
 static const float EL_ENCODER_CPR = 2400.0f;
 static const int32_t EL_SCREW_MAX_COUNTS = 66174;
@@ -422,18 +422,20 @@ static const int32_t EL_SCREW_COUNTS[5] = { 0, 20275, 44349, 54001, 66174 };
 static const float   EL_SCREW_TILTS[5]  = { 60.0f, 30.0f, 0.0f, -12.0f, -30.0f };
 static const float    EL_MIN_SAFE_TILT_DEG     = -29.5f;
 static const float    EL_MAX_SAFE_TILT_DEG     =  59.5f;
-static const uint32_t EL_TRACK_BASE_SPEED_HZ   = 2500;
-static const uint32_t EL_TRACK_MIN_SPEED_HZ    = 1800;
-static const uint32_t EL_TRACK_MAX_SPEED_HZ    = 3000;
-static const uint32_t EL_TRACK_ACCEL_HZ_S      = 4500;
-static const uint32_t EL_HOME_FAST_SPEED_HZ    = 3000;
-static const uint32_t EL_HOME_RETRACT_SPEED_HZ = 2500;
-static const uint32_t EL_HOME_ACCEL_HZ_S       = 5000;
-static const uint32_t EL_STALL_RETRY_SPEED_HZ  = 1800;
-static const uint32_t EL_JOG_SPEED_HZ          = 2000;
+static const uint32_t EL_TRACK_BASE_SPEED_HZ   = 40000;
+static const uint32_t EL_TRACK_MIN_SPEED_HZ    = 28800;
+static const uint32_t EL_TRACK_MAX_SPEED_HZ    = 48000;
+static const uint32_t EL_TRACK_ACCEL_HZ_S      = 72000;
+static const uint32_t EL_HOME_FAST_SPEED_HZ    = 48000;
+static const uint32_t EL_HOME_RETRACT_SPEED_HZ = 40000;
+static const uint32_t EL_HOME_MED_SPEED_HZ     = 8000;
+static const uint32_t EL_HOME_CREEP_SPEED_HZ   = 2400;
+static const uint32_t EL_HOME_ACCEL_HZ_S       = 80000;
+static const uint32_t EL_STALL_RETRY_SPEED_HZ  = 28800;
+static const uint32_t EL_JOG_SPEED_HZ          = 32000;
 
 inline float getPulsesPerCountEl() {
-  return (EL_DM556_PULSES_PER_REV * EL_GEAR_RATIO) / EL_ENCODER_CPR; // 4800 / 2400 = 2.0 xung/count
+  return (EL_DM556_PULSES_PER_REV * EL_GEAR_RATIO) / EL_ENCODER_CPR; // 76800 / 2400 = 32.0 xung/count
 }
 
 inline float count2ToTiltSignedDeg(int32_t rawCnt) {
@@ -713,9 +715,9 @@ uint32_t stepperAccel = 2400; // Gia tốc (steps/s^2) - tạo dốc S-curve êm
                               // trong 0.5s, không giật giàn cơ
 int stepsPerPress =
     400; // Số bước mỗi lần bấm phím A/D (400 bước vừa phải như code 1 motor cũ)
-uint32_t manualSpeedHz1 = 1200, manualSpeedHz2 = 3000;
-uint32_t stepperAccel1 = 7000, stepperAccel2 = 5000;
-int stepsPerPress1 = 400, stepsPerPress2 = 1600;
+uint32_t manualSpeedHz1 = 1200, manualSpeedHz2 = EL_HOME_FAST_SPEED_HZ;
+uint32_t stepperAccel1 = 7000, stepperAccel2 = EL_HOME_ACCEL_HZ_S;
+int stepsPerPress1 = 400, stepsPerPress2 = 25600;
 
 // Thông số Homing 2 giai đoạn (Two-Stage Precision Homing: Fast -> Retract ->
 // Creep)
@@ -1386,7 +1388,7 @@ void enterNightSleepUntil4AM() {
     if (millis() - lastZenStallCheckMs >= 500) {
       int32_t curSteps = stepper2->getCurrentPosition();
       int32_t curEnc = getEncoderCount2();
-      if (abs(curSteps - lastZenSteps) >= 800 && abs(curEnc - lastZenEnc) < 15) {
+      if (abs(curSteps - lastZenSteps) >= (int32_t)(400.0f * getPulsesPerCountEl()) && abs(curEnc - lastZenEnc) < 15) {
         stepper2->forceStop();
         stallFaultM2 = true;
         Serial.printf("\n>> [STALL GUARD ZENITH] Phat hien ket Truc 2 khi ve Zenith (Steps: %ld, dEnc: %ld) -> DUNG KHAN CAP!\n",
@@ -2733,7 +2735,7 @@ bool stepPositionControl(int axis, float targetDeg, uint32_t speedHz) {
     float ppcEl = getPulsesPerCountEl(); // 2.0 xung/count
     if (!s->isRunning()) {
       int32_t encStepPos = (int32_t)((float)abs(getEncoderCount2()) * ppcEl);
-      if (abs(s->getCurrentPosition() - encStepPos) > 10) {
+      if (abs(s->getCurrentPosition() - encStepPos) > (int32_t)(5.0f * ppcEl)) {
         s->forceStopAndNewPosition(encStepPos);
       }
     }
@@ -4181,9 +4183,13 @@ bool homeAxisToSwitch(int axis) {
   uint32_t fastSpd = (axis == 1) ? HOME_FAST_SPEED_HZ : EL_HOME_FAST_SPEED_HZ;
   uint32_t homeAccel = (axis == 1) ? stepperAccel : EL_HOME_ACCEL_HZ_S;
   uint32_t retractSpd = (axis == 1) ? manualSpeedHz : EL_HOME_RETRACT_SPEED_HZ;
+  uint32_t medSpd = (axis == 1) ? 500 : EL_HOME_MED_SPEED_HZ;
+  uint32_t creepSpd = (axis == 1) ? 150 : EL_HOME_CREEP_SPEED_HZ;
+  int32_t retractExtra1 = (axis == 1) ? 200 : (int32_t)(100.0f * getPulsesPerCountEl());
+  int32_t retractExtra2 = (axis == 1) ? 100 : (int32_t)(50.0f * getPulsesPerCountEl());
   uint32_t timeoutTouch1 = (axis == 1) ? 45000 : 50000;
-  // Giới hạn số bước tối đa cho phép khi Homing (Trục 1: 48,000 bước ~225°; Trục 2: 140,000 bước ~70,000 counts vít me)
-  const int32_t maxHomeSteps = (axis == 1) ? 48000 : 140000;
+  // Giới hạn số bước tối đa cho phép khi Homing (Trục 1: 48,000 bước ~225°; Trục 2: 70,000 counts vít me)
+  const int32_t maxHomeSteps = (axis == 1) ? 48000 : (int32_t)(70000.0f * getPulsesPerCountEl());
 
   // BƯỚC 0: NẾU ĐANG CHẠM HOME TỪ TRƯỚC -> LÙI RA XA ĐỂ NHẢ SWITCH
   if (isTriggered()) {
@@ -4208,7 +4214,7 @@ bool homeAxisToSwitch(int axis) {
       if (axis == 2 && (millis() - tRetract0 > 450) && (millis() - tStall0 >= 400)) {
         int32_t curSteps0 = s->getCurrentPosition();
         int32_t curEnc0 = getEncoderCount2();
-        if (abs(curSteps0 - lastSteps0) >= 700 && abs(curEnc0 - lastEnc0) < 12) {
+        if (abs(curSteps0 - lastSteps0) >= (int32_t)(350.0f * getPulsesPerCountEl()) && abs(curEnc0 - lastEnc0) < 12) {
           s->forceStop();
           stallFaultM2 = true;
           stateM1 = STATE_IDLE;
@@ -4236,7 +4242,7 @@ bool homeAxisToSwitch(int axis) {
     }
     s->stopMove();
     delay(50);
-    s->move(200); // Lùi thêm 200 bước an toàn
+    s->move(retractExtra1); // Lùi thêm an toàn
     while (s->isRunning()) {
       if (checkCancel())
         return false;
@@ -4282,7 +4288,7 @@ bool homeAxisToSwitch(int axis) {
       int32_t curEnc1 = getEncoderCount2();
       int32_t dSteps1 = abs(curSteps1 - lastStallSteps1);
       int32_t dEnc1 = abs(curEnc1 - lastStallEnc1);
-      if (dSteps1 >= 800 && dEnc1 < 15) {
+      if (dSteps1 >= (int32_t)(400.0f * getPulsesPerCountEl()) && dEnc1 < 15) {
         s->forceStop();
         stallFaultM2 = true;
         stateM1 = STATE_IDLE;
@@ -4347,8 +4353,8 @@ bool homeAxisToSwitch(int axis) {
   // --- LÙI NHẢ SWITCH LẦN 1 (Bắt buộc lùi cơ khí kéo dài >= 0.5s chống nhiễu
   // liên tiếp) ---
   Serial.printf(">> [%s LUI NHA 1/2] Dang lui dong ra xa (bat buoc >= 0.5s nha "
-                "switch + 200 buoc)...\n",
-                axisName);
+                "switch + %ld buoc)...\n",
+                axisName, (long)retractExtra1);
   uint32_t tRetract1 = millis();
   s->setSpeedInHz(retractSpd);
   s->setAcceleration(homeAccel);
@@ -4375,7 +4381,7 @@ bool homeAxisToSwitch(int axis) {
   }
   s->stopMove();
   delay(50);
-  s->move(200); // Lùi thêm 200 bước an toàn
+  s->move(retractExtra1); // Lùi thêm an toàn
   while (s->isRunning()) {
     if (checkCancel())
       return false;
@@ -4390,12 +4396,12 @@ bool homeAxisToSwitch(int axis) {
   }
   delay(200);
 
-  // --- LẦN 2: TIẾP CẬN TỐC ĐỘ VỪA XÁC THỰC (Medium Verification 500 Hz) ---
+  // --- LẦN 2: TIẾP CẬN TỐC ĐỘ VỪA XÁC THỰC (Medium Verification) ---
   Serial.printf(
-      ">> [%s HOMING 2/3] Dang tiep can lan 2 toc do vua (500 Hz)...\n",
-      axisName);
+      ">> [%s HOMING 2/3] Dang tiep can lan 2 toc do vua (%lu Hz)...\n",
+      axisName, (unsigned long)medSpd);
   uint32_t tApproach2 = millis();
-  s->setSpeedInHz(500);
+  s->setSpeedInHz(medSpd);
   s->setAcceleration(homeAccel);
   s->runBackward();
 
@@ -4424,7 +4430,7 @@ bool homeAxisToSwitch(int axis) {
                       axisName, (unsigned long)localGlitches);
         return false;
       }
-      s->setSpeedInHz(500);
+      s->setSpeedInHz(medSpd);
       s->setAcceleration(homeAccel);
       s->runBackward();
     }
@@ -4438,8 +4444,8 @@ bool homeAxisToSwitch(int axis) {
 
   // --- LÙI NHẢ SWITCH LẦN 2 (Bắt buộc lùi cơ khí kéo dài >= 0.5s) ---
   Serial.printf(">> [%s LUI NHA 2/2] Dang lui dong ra xa (bat buoc >= 0.5s nha "
-                "switch + 100 buoc)...\n",
-                axisName);
+                "switch + %ld buoc)...\n",
+                axisName, (long)retractExtra2);
   uint32_t tRetract2 = millis();
   s->setSpeedInHz(retractSpd);
   s->setAcceleration(homeAccel);
@@ -4466,7 +4472,7 @@ bool homeAxisToSwitch(int axis) {
   }
   s->stopMove();
   delay(50);
-  s->move(100); // Lùi thêm 100 bước an toàn
+  s->move(retractExtra2); // Lùi thêm an toàn
   while (s->isRunning()) {
     if (checkCancel())
       return false;
@@ -4481,13 +4487,12 @@ bool homeAxisToSwitch(int axis) {
   }
   delay(200);
 
-  // --- LẦN 3: RÀ SIÊU CHẬM CHỐT MỐC GỐC TUYỆT ĐỐI (Ultra-Precision Creep 150
-  // Hz) ---
+  // --- LẦN 3: RÀ SIÊU CHẬM CHỐT MỐC GỐC TUYỆT ĐỐI (Ultra-Precision Creep) ---
   Serial.printf(
-      ">> [%s HOMING 3/3] Dang ra sieu cham chot goc tuyet doi (150 Hz)...\n",
-      axisName);
+      ">> [%s HOMING 3/3] Dang ra sieu cham chot goc tuyet doi (%lu Hz)...\n",
+      axisName, (unsigned long)creepSpd);
   uint32_t tCreepStart = millis();
-  s->setSpeedInHz(150);
+  s->setSpeedInHz(creepSpd);
   s->setAcceleration(homeAccel);
   s->runBackward();
 
@@ -4516,7 +4521,7 @@ bool homeAxisToSwitch(int axis) {
                       axisName, (unsigned long)localGlitches);
         return false;
       }
-      s->setSpeedInHz(150);
+      s->setSpeedInHz(creepSpd);
       s->setAcceleration(homeAccel);
       s->runBackward();
     }
@@ -4527,14 +4532,15 @@ bool homeAxisToSwitch(int axis) {
   s->setCurrentPosition(0);
 
   int32_t diffSteps23 = abs(touch3StepPos);
-  float diffDeg23 = (float)diffSteps23 / getPulsesPerCount() * getDegPerCount();
+  float diffDeg23 = (float)diffSteps23 / ((axis == 2) ? getPulsesPerCountEl() : getPulsesPerCount()) * getDegPerCount();
   Serial.printf(">> [%s KIEM CHUNG 3 vs 2] Sai lech vi tri cham: %ld buoc (%+.3f°)\n",
                 axisName, (long)diffSteps23, diffDeg23);
 
-  // Nguong sai lech cho phep giua 2 lan cham tinh: 30 buoc (~0.14°)
-  if (diffSteps23 > 30) {
-    Serial.printf(">> [CANH BAO HOMING] Sai lech giua lan 3 va 2 vuot nguong (%ld buoc > 30 buoc)!\n",
-                  (long)diffSteps23);
+  // Nguong sai lech cho phep giua 2 lan cham tinh: ~0.14°
+  int32_t maxDiff23 = (axis == 2) ? (int32_t)(15.0f * getPulsesPerCountEl()) : 30;
+  if (diffSteps23 > maxDiff23) {
+    Serial.printf(">> [CANH BAO HOMING] Sai lech giua lan 3 va 2 vuot nguong (%ld buoc > %ld buoc)!\n",
+                  (long)diffSteps23, (long)maxDiff23);
   }
 
   // Đo độ lặp lại cơ học Homing (Repeatability Metric)
@@ -4997,9 +5003,9 @@ void setup() {
   manualSpeedHz1 = manualSpeedHz; // Trục 1 giữ nguyên tốc độ cũ (1200 Hz)
   stepperAccel1  = stepperAccel;  // Trục 1 giữ nguyên gia tốc cũ (7000)
   stepsPerPress1 = 400;           // Trục 1 giữ nguyên 400 bước
-  manualSpeedHz2 = 3000;          // Trục 2 giảm tốc độ cho hộp số 1:3 + vít me
-  stepperAccel2  = 5000;
-  stepsPerPress2 = 1600;
+  manualSpeedHz2 = EL_HOME_FAST_SPEED_HZ; // Trục 2 đồng bộ theo 25600 xung/vòng
+  stepperAccel2  = EL_HOME_ACCEL_HZ_S;
+  stepsPerPress2 = 25600;
   // Mặc định lúc khởi động activeAxis = 1 -> áp dụng thông số Trục 1
   manualSpeedHz = manualSpeedHz1;
   stepperAccel  = stepperAccel1;
@@ -6652,8 +6658,9 @@ void loop() {
           stepper2->stopMove();
           Serial.println("\n>> [REMOTE JOG EL CHAN] Dang cham CTHT 2, chan quay ve Home!");
         } else {
-          int32_t steps = (int32_t)lroundf(fabs(delta) * 1470.0f);
-          if (steps > 15000) steps = 15000;
+          int32_t steps = (int32_t)lroundf(fabs(delta) * 735.0f * getPulsesPerCountEl());
+          int32_t maxJogSteps = (int32_t)(7500.0f * getPulsesPerCountEl());
+          if (steps > maxJogSteps) steps = maxJogSteps;
           m2MovingAwayFromHome = !towardHome;
           stepper2->setSpeedInHz(EL_JOG_SPEED_HZ);
           stepper2->setAcceleration(EL_TRACK_ACCEL_HZ_S);
@@ -6670,10 +6677,12 @@ void loop() {
     remoteTestDirTrigger = false;
     int ax = remoteTestDirAxis;
     int d = remoteTestDirDir;
-    Serial.printf("\n>> [REMOTE TEST DIR] Truc %d, chieu %d (Phat 200 buoc toc "
-                  "do cham)...\n",
-                  ax, d);
-    moveMotorSteps(ax, (d > 0) ? DIR_AWAY_HOME : DIR_TOWARD_HOME, 200, 300);
+    int32_t testSteps = (ax == 2) ? 3200 : 200;
+    uint32_t testSpd  = (ax == 2) ? 4800 : 300;
+    Serial.printf("\n>> [REMOTE TEST DIR] Truc %d, chieu %d (Phat %ld buoc toc "
+                  "do %lu Hz)...\n",
+                  ax, d, (long)testSteps, (unsigned long)testSpd);
+    moveMotorSteps(ax, (d > 0) ? DIR_AWAY_HOME : DIR_TOWARD_HOME, testSteps, testSpd);
     requestTelemetryPrint();
   }
 
@@ -6986,13 +6995,13 @@ void loop() {
                     (absErrEl - OPTICAL_NORM_DEADBAND) /
                     (OPTICAL_FINE_THRESHOLD - OPTICAL_NORM_DEADBAND);
                 uint32_t speedEl =
-                    600 + (uint32_t)(ratioFineEl * 400); // 600 .. 1000 Hz
+                    9600 + (uint32_t)(ratioFineEl * 6400); // 9.6 .. 16 kHz (25600 pulses/rev)
                 int32_t stepsEl =
-                    30 + (int32_t)(ratioFineEl *
-                                   40); // 30 .. 70 bước (~0.14° .. 0.32°)
+                    480 + (int32_t)(ratioFineEl *
+                                   640); // 480 .. 1120 bước
 
                 stepper2->setSpeedInHz(speedEl);
-                stepper2->setAcceleration(stepperAccel);
+                stepper2->setAcceleration(EL_TRACK_ACCEL_HZ_S);
 
                 if (opt.normDiffEl > 0) {
                   // Ánh sáng lệch trên (Top > Bot) -> Ngửa lên về phía Home
@@ -7033,11 +7042,11 @@ void loop() {
               if (ratioContEl > 1.0f)
                 ratioContEl = 1.0f;
               uint32_t speedEl =
-                  1000 + (uint32_t)(ratioContEl *
-                                    3000); // 1000 .. 4000 Hz tỉ lệ theo độ lệch
+                  16000 + (uint32_t)(ratioContEl *
+                                    32000); // 16 .. 48 kHz tỉ lệ theo độ lệch
 
               stepper2->setSpeedInHz(speedEl);
-              stepper2->setAcceleration(stepperAccel);
+              stepper2->setAcceleration(EL_TRACK_ACCEL_HZ_S);
 
               if (opt.normDiffEl > 0) {
                 // Ánh sáng lệch trên (Top > Bot) -> Chạy liên tục ngửa lên về
