@@ -30,7 +30,7 @@
 #include <esp_system.h>
 #include <float.h>
 
-#define CURRENT_FIRMWARE_VERSION "2.3.12"
+#define CURRENT_FIRMWARE_VERSION "2.3.13"
 #define MANUAL_SERIAL_TEST_MODE 0
 
 #include <FastAccelStepper.h>
@@ -305,6 +305,7 @@ static unsigned long lastMinuteRecordTime = 0;
 // Trục 1: Azimuth (Góc quay phương vị)
 #define M1_PUL_PIN 10 // PUL+ Driver DM556 #1 (J1 Pin 16)
 #define M1_DIR_PIN 11 // DIR+ Driver DM556 #1 (J1 Pin 17)
+#define M1_ENA_PIN 15 // ENA+ Driver DM556 #1 (J1 Pin 8: LOW=Enable, HIGH=Disable ngắt dòng giữ)
 #define M1_HOME_SW_PIN                                                         \
   18 // Công tắc hành trình Home 1 (NO vào GPIO 18, COM vào GND - J1 Pin 11)
 #define M1_ENC_A_PIN                                                           \
@@ -315,6 +316,7 @@ static unsigned long lastMinuteRecordTime = 0;
 // Trục 2: Elevation (Độ ngửa / Nâng hạ)
 #define M2_PUL_PIN 12 // PUL+ Driver DM556 #2 (J1 Pin 18)
 #define M2_DIR_PIN 13 // DIR+ Driver DM556 #2 (J1 Pin 19)
+#define M2_ENA_PIN 14 // ENA+ Driver DM556 #2 (J1 Pin 20: LOW=Enable, HIGH=Disable ngắt dòng giữ)
 #define M2_HOME_SW_PIN                                                         \
   21 // Công tắc hành trình Home 2 (NO vào GPIO 21, COM vào GND - J3 Pin 18)
 #define M2_ENC_A_PIN 16 // Pha A Encoder #2 (Dây Trắng - J1 Pin 9)
@@ -422,17 +424,17 @@ static const int32_t EL_SCREW_COUNTS[5] = { 0, 20275, 44349, 54001, 66174 };
 static const float   EL_SCREW_TILTS[5]  = { 60.0f, 30.0f, 0.0f, -12.0f, -30.0f };
 static const float    EL_MIN_SAFE_TILT_DEG     = -29.5f;
 static const float    EL_MAX_SAFE_TILT_DEG     =  59.5f;
-static const uint32_t EL_TRACK_BASE_SPEED_HZ   = 40000;
-static const uint32_t EL_TRACK_MIN_SPEED_HZ    = 28800;
-static const uint32_t EL_TRACK_MAX_SPEED_HZ    = 48000;
-static const uint32_t EL_TRACK_ACCEL_HZ_S      = 72000;
-static const uint32_t EL_HOME_FAST_SPEED_HZ    = 48000;
-static const uint32_t EL_HOME_RETRACT_SPEED_HZ = 40000;
+static const uint32_t EL_TRACK_BASE_SPEED_HZ   = 32000;
+static const uint32_t EL_TRACK_MIN_SPEED_HZ    = 22000;
+static const uint32_t EL_TRACK_MAX_SPEED_HZ    = 36000;
+static const uint32_t EL_TRACK_ACCEL_HZ_S      = 40000;
+static const uint32_t EL_HOME_FAST_SPEED_HZ    = 36000;
+static const uint32_t EL_HOME_RETRACT_SPEED_HZ = 32000;
 static const uint32_t EL_HOME_MED_SPEED_HZ     = 8000;
 static const uint32_t EL_HOME_CREEP_SPEED_HZ   = 2400;
-static const uint32_t EL_HOME_ACCEL_HZ_S       = 80000;
-static const uint32_t EL_STALL_RETRY_SPEED_HZ  = 28800;
-static const uint32_t EL_JOG_SPEED_HZ          = 32000;
+static const uint32_t EL_HOME_ACCEL_HZ_S       = 40000;
+static const uint32_t EL_STALL_RETRY_SPEED_HZ  = 22000;
+static const uint32_t EL_JOG_SPEED_HZ          = 28000;
 
 inline float getPulsesPerCountEl() {
   return (EL_DM556_PULSES_PER_REV * EL_GEAR_RATIO) / EL_ENCODER_CPR; // 76800 / 2400 = 32.0 xung/count
@@ -3353,7 +3355,7 @@ void executeCloudFOTA(const String &fotaUrl, const String &targetVersion) {
 
   // 3. Cau hinh HTTPUpdate
   httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  httpUpdate.rebootOnUpdate(false); // Tu reboot thu cong sau khi luu trang thai len Firebase
+  httpUpdate.rebootOnUpdate(true); // Tu khoi dong lai ngay khi nap xong 100% tranh treo socket Firebase
 
   static unsigned long lastProgressPrint = 0;
   httpUpdate.onProgress([](size_t current, size_t total) {
@@ -4263,7 +4265,7 @@ bool homeAxisToSwitch(int axis) {
       if (axis == 2 && (millis() - tRetract0 > 450) && (millis() - tStall0 >= 400)) {
         int32_t curSteps0 = s->getCurrentPosition();
         int32_t curEnc0 = getEncoderCount2();
-        if (abs(curSteps0 - lastSteps0) >= (int32_t)(350.0f * getPulsesPerCountEl()) && abs(curEnc0 - lastEnc0) < 12) {
+        if (abs(curSteps0 - lastSteps0) >= (int32_t)(300.0f * getPulsesPerCountEl()) && abs(curEnc0 - lastEnc0) < 12) {
           s->forceStop();
           stallFaultM2 = true;
           stateM1 = STATE_IDLE;
@@ -4337,7 +4339,7 @@ bool homeAxisToSwitch(int axis) {
       int32_t curEnc1 = getEncoderCount2();
       int32_t dSteps1 = abs(curSteps1 - lastStallSteps1);
       int32_t dEnc1 = abs(curEnc1 - lastStallEnc1);
-      if (dSteps1 >= (int32_t)(400.0f * getPulsesPerCountEl()) && dEnc1 < 15) {
+      if (dSteps1 >= (int32_t)(300.0f * getPulsesPerCountEl()) && dEnc1 < 15) {
         s->forceStop();
         stallFaultM2 = true;
         stateM1 = STATE_IDLE;
@@ -4975,11 +4977,13 @@ void setup() {
   stepper1 = engine.stepperConnectToPin(M1_PUL_PIN, DRIVER_RMT);
   if (stepper1) {
     stepper1->setDirectionPin(M1_DIR_PIN);
+    stepper1->setEnablePin(M1_ENA_PIN, true); // LOW=Enable, HIGH=Disable DM556 #1
     stepper1->setSpeedInHz(manualSpeedHz);
     stepper1->setAcceleration(stepperAccel);
-    stepper1->setAutoEnable(false);
-    Serial.println(">> [STEPPER 1 OK] Da khoi tao FastAccelStepper M1 (Azimuth "
-                   "- 100% RMT Hardware)!");
+    stepper1->setAutoEnable(true);
+    stepper1->setDelayToEnable(20000); // Mo driver truoc 20ms
+    stepper1->setDelayToDisable(1500); // Tu ngat dong giu sau 1.5s khi dung nghi 15p/ngu dem
+    Serial.println(">> [STEPPER 1 OK] Da khoi tao FastAccelStepper M1 (Auto-ENA G15)!");
   } else {
     Serial.println(
         ">> [LOI] Khong the khoi tao Stepper 1 qua FastAccelStepper!");
@@ -4988,11 +4992,13 @@ void setup() {
   stepper2 = engine.stepperConnectToPin(M2_PUL_PIN, DRIVER_RMT);
   if (stepper2) {
     stepper2->setDirectionPin(M2_DIR_PIN, true); // Đảo cực tính DIR cho động cơ 2 mới: runBackward() đi LÊN về CTHT 2, runForward() đi XUỐNG ra xa CTHT 2
+    stepper2->setEnablePin(M2_ENA_PIN, true); // LOW=Enable, HIGH=Disable DM556 #2
     stepper2->setSpeedInHz(manualSpeedHz);
     stepper2->setAcceleration(stepperAccel);
-    stepper2->setAutoEnable(false);
-    Serial.println(">> [STEPPER 2 OK] Da khoi tao FastAccelStepper M2 "
-                   "(Elevation - 100% RMT Hardware)!");
+    stepper2->setAutoEnable(true);
+    stepper2->setDelayToEnable(20000); // Mo driver truoc 20ms
+    stepper2->setDelayToDisable(1500); // Tu ngat dong giu sau 1.5s khi dung nghi 15p/ngu dem
+    Serial.println(">> [STEPPER 2 OK] Da khoi tao FastAccelStepper M2 (Auto-ENA G14)!");
   } else {
     Serial.println(
         ">> [LOI] Khong the khoi tao Stepper 2 qua FastAccelStepper!");
