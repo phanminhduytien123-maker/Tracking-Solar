@@ -30,7 +30,7 @@
 #include <esp_system.h>
 #include <float.h>
 
-#define CURRENT_FIRMWARE_VERSION "2.3.10"
+#define CURRENT_FIRMWARE_VERSION "2.3.11"
 #define MANUAL_SERIAL_TEST_MODE 0
 
 #include <FastAccelStepper.h>
@@ -4938,7 +4938,7 @@ void setup() {
 
   stepper2 = engine.stepperConnectToPin(M2_PUL_PIN, DRIVER_RMT);
   if (stepper2) {
-    stepper2->setDirectionPin(M2_DIR_PIN, false); // Cực tính DIR chuẩn cho cơ cấu Vít me Trục 2: A/Q về CTHT 2, D/E đi ra xa CTHT 2
+    stepper2->setDirectionPin(M2_DIR_PIN, true); // Đảo cực tính DIR cho động cơ 2 mới: runBackward() đi LÊN về CTHT 2, runForward() đi XUỐNG ra xa CTHT 2
     stepper2->setSpeedInHz(manualSpeedHz);
     stepper2->setAcceleration(stepperAccel);
     stepper2->setAutoEnable(false);
