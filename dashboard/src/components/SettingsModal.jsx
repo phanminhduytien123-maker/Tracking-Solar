@@ -148,8 +148,16 @@ export default function SettingsModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/40 backdrop-blur-xs">
-      <div className="bg-white border border-zinc-300 rounded-sm w-full max-w-3xl max-h-[92vh] flex flex-col shadow-sm text-zinc-900">
+    <div
+      data-testid="settings-modal-backdrop"
+      onClick={onClose}
+      className="fixed inset-x-0 top-0 bottom-[calc(62px+env(safe-area-inset-bottom,0px))] sm:inset-0 z-40 sm:z-50 flex items-center justify-center p-2.5 sm:p-6 bg-black/50 backdrop-blur-xs"
+    >
+      <div
+        data-testid="settings-modal-card"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white border border-zinc-300 rounded-sm w-full max-w-3xl max-h-full sm:max-h-[92vh] flex flex-col shadow-xl overflow-hidden text-zinc-900"
+      >
 
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-zinc-200 bg-white">
@@ -230,7 +238,7 @@ export default function SettingsModal({
         </div>
 
         {/* Body Content */}
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1 max-h-[72vh] text-sm">
+        <div className="p-3.5 sm:p-6 overflow-y-auto space-y-4 sm:space-y-5 flex-1 min-h-0 text-sm">
 
           {/* TAB 1: CONFIG */}
           {activeTab === 'config' && (

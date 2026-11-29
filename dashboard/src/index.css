@@ -50,7 +50,7 @@
     min-height: 100dvh;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    overflow-x: hidden;
+    overflow-x: clip;
     line-height: 1.5;
   }
 
@@ -113,8 +113,23 @@
 
 .lab-table th, .lab-table td {
   border: 1px solid var(--border-subtle);
-  padding: 9px 12px;
+  padding: 7px 8px;
   font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 640px) {
+  .lab-table th, .lab-table td {
+    padding: 9px 12px;
+  }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 .lab-table tbody tr {

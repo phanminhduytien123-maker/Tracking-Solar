@@ -95,14 +95,33 @@ export default function App() {
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isEmergencyModalOpen, setIsEmergencyModalOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState('config');
+  const [activeMobileSection, setActiveMobileSection] = useState('overview');
   const [isExperimentLocked, setIsExperimentLocked] = useState(() => {
     return localStorage.getItem('solar_experiment_locked') === 'true';
   });
 
+  const closeAllModals = () => {
+    setIsDetailsModalOpen(false);
+    setIsManualModalOpen(false);
+    setIsSettingsModalOpen(false);
+    setIsEmergencyModalOpen(false);
+  };
+
   const openSettingsTab = (tab = 'config') => {
+    closeAllModals();
     setSettingsInitialTab(tab);
     setIsSettingsModalOpen(true);
   };
+
+  useEffect(() => {
+    const anyModalOpen = isDetailsModalOpen || isManualModalOpen || isSettingsModalOpen || isEmergencyModalOpen;
+    if (!anyModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isDetailsModalOpen, isManualModalOpen, isSettingsModalOpen, isEmergencyModalOpen]);
 
   // Weather Coordinates & State (Interactive Map / Live API)
   const [selectedLocation, setSelectedLocation] = useState(() => {
@@ -185,6 +204,58 @@ export default function App() {
       return next;
     });
   };
+
+  // Exclusive mobile navigation handlers (tắt hết modal đang mở & đồng bộ tab active)
+  const handleMobileSelectOverview = () => {
+    closeAllModals();
+    setCompactMode(false);
+    setActiveMobileSection('overview');
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  };
+
+  const handleMobileSelectCharts = () => {
+    closeAllModals();
+    setCompactMode(false);
+    setActiveMobileSection('charts');
+    requestAnimationFrame(() => {
+      const el = document.getElementById('section-charts');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
+  const handleMobileOpenDetails = () => {
+    if (isDetailsModalOpen) {
+      setIsDetailsModalOpen(false);
+      return;
+    }
+    closeAllModals();
+    setIsDetailsModalOpen(true);
+  };
+
+  const handleMobileOpenManual = () => {
+    if (isManualModalOpen) {
+      setIsManualModalOpen(false);
+      return;
+    }
+    closeAllModals();
+    setIsManualModalOpen(true);
+  };
+
+  const handleMobileToggleCompact = () => {
+    closeAllModals();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    toggleCompactMode();
+  };
+
+  const activeMobileTab = isDetailsModalOpen
+    ? 'details'
+    : isManualModalOpen
+      ? 'manual'
+      : compactMode
+        ? 'compact'
+        : activeMobileSection;
 
   // Engine instances
   const mockEngineRef = useRef(new MockTelemetryEngine());
@@ -1082,7 +1153,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen text-zinc-900 flex flex-col justify-between selection:bg-blue-100 selection:text-blue-900 font-sans relative overflow-x-hidden">
+    <div className="min-h-screen text-zinc-900 flex flex-col justify-between selection:bg-blue-100 selection:text-blue-900 font-sans relative overflow-x-clip">
 
       {/* 0. DYNAMIC ATMOSPHERIC WEATHER BACKGROUND (REALTIME) */}
       <WeatherBackground 
@@ -1112,14 +1183,16 @@ export default function App() {
         firebaseConnected={firebaseConnected}
         currentUser={authSession}
         onLogout={handleLogout}
-        onOpenManualModal={() => setIsManualModalOpen(true)}
+        onOpenManualModal={() => { closeAllModals(); setIsManualModalOpen(true); }}
         onOpenSettingsModal={() => openSettingsTab('config')}
-        onOpenEmergencyModal={() => setIsEmergencyModalOpen(true)}
+        onOpenEmergencyModal={() => { closeAllModals(); setIsEmergencyModalOpen(true); }}
         onResetEstop={handleResetEstop}
         weatherData={weatherData}
         isLoadingWeather={isLoadingWeather}
         onRefreshWeather={() => loadWeather(selectedLocation)}
         onOpenMapModal={() => openSettingsTab('location')}
+        themeMode={themeMode}
+        onToggleTheme={toggleTheme}
       />
 
       {/* 2. MAIN STREAMLINED DASHBOARD (CHUYỂN CẢNH MƯỢT MÀ GIỮA CHẾ ĐỘ TIÊU CHUẨN & MODE COMPACT 3D) */}
@@ -1127,7 +1200,7 @@ export default function App() {
         {/* LỚP 1: CHẾ ĐỘ BÌNH THƯỜNG HIỆN TẠI (GIỮ NGUYÊN 100%) */}
         <div
           aria-hidden={compactMode}
-          className={`col-start-1 row-start-1 max-w-7xl mx-auto w-full px-3 sm:px-6 pt-3 sm:pt-4 pb-24 sm:pb-6 space-y-4 transition-all duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] origin-top ${
+          className={`col-start-1 row-start-1 max-w-7xl mx-auto w-full px-3 sm:px-6 pt-3 sm:pt-4 pb-4 sm:pb-6 space-y-4 transition-all duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] origin-top ${
             compactMode
               ? 'opacity-0 scale-[0.96] -translate-y-4 blur-[4px] pointer-events-none select-none max-h-[calc(100vh-115px)] overflow-hidden'
               : 'opacity-100 scale-100 translate-y-0 blur-0 pointer-events-auto'
@@ -1140,10 +1213,8 @@ export default function App() {
               motors={telemetry.motors}
               system={telemetry.system}
               isAdmin={authSession?.role === 'admin'}
-              onOpenEmergencyModal={() => setIsEmergencyModalOpen(true)}
-              onOpenManualModal={() => setIsManualModalOpen(true)}
-              onOpenSettingsModal={() => openSettingsTab('config')}
-              onOpenDetails={() => setIsDetailsModalOpen(true)}
+              onOpenEmergencyModal={() => { closeAllModals(); setIsEmergencyModalOpen(true); }}
+              onOpenDetails={() => { closeAllModals(); setIsDetailsModalOpen(true); }}
             />
           </section>
 
@@ -1276,7 +1347,7 @@ export default function App() {
       />
 
       {/* 4. FOOTER */}
-      <footer className="border-t border-zinc-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md py-3 px-4 sm:px-6 text-xs text-zinc-600 dark:text-slate-300 relative z-10 transition-colors">
+      <footer className={`${compactMode ? 'hidden sm:block' : ''} border-t border-zinc-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md pt-3 pb-24 sm:py-3 px-4 sm:px-6 text-xs text-zinc-600 dark:text-slate-300 relative z-10 transition-colors`}>
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
           <div>
             <span className="font-semibold text-zinc-900 dark:text-white">SVTH 1: PHAN MINH DUY TIẾN - SVTH 2: VÕ HỒNG PHÁT</span>
@@ -1291,17 +1362,12 @@ export default function App() {
       {/* 5. MOBILE BOTTOM NAVIGATION BAR */}
       <MobileBottomNav
         currentUser={authSession}
-        dataSource={dataSource}
-        firebaseConnected={firebaseConnected}
-        systemMode={telemetry.system.mode}
-        onOpenManual={() => setIsManualModalOpen(true)}
-        onOpenDetails={() => setIsDetailsModalOpen(true)}
-        onOpenSettings={() => openSettingsTab('config')}
-        onLogout={handleLogout}
-        themeMode={themeMode}
-        onToggleTheme={toggleTheme}
-        compactMode={compactMode}
-        onToggleCompactMode={toggleCompactMode}
+        activeTab={activeMobileTab}
+        onSelectOverview={handleMobileSelectOverview}
+        onSelectCharts={handleMobileSelectCharts}
+        onOpenManual={handleMobileOpenManual}
+        onOpenDetails={handleMobileOpenDetails}
+        onToggleCompactMode={handleMobileToggleCompact}
       />
 
       {/* 6. DISCRETE WEATHER PRESET DEMO PILL & DARK/LIGHT MODE TOGGLE & COMPACT MODE SWITCH (Bottom Right corner) */}

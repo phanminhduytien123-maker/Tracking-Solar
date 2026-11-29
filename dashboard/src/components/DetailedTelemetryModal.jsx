@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { formatSignedNumber, formatValueOrDash, formatDecimal } from '../utils/formatters';
+import BatteryLevelIcon from './BatteryLevelIcon';
 
 export default function DetailedTelemetryModal({
   isOpen,
@@ -36,8 +37,16 @@ export default function DetailedTelemetryModal({
   const errors = system.errors || {};
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-xs">
-      <div className="bg-white dark:bg-slate-900 border border-zinc-300 dark:border-slate-700 rounded-sm w-full max-w-4xl max-h-[92vh] flex flex-col shadow-xl">
+    <div
+      data-testid="details-modal-backdrop"
+      onClick={onClose}
+      className="fixed inset-x-0 top-0 bottom-[calc(62px+env(safe-area-inset-bottom,0px))] sm:inset-0 z-40 sm:z-50 flex items-center justify-center p-2.5 sm:p-6 bg-black/60 backdrop-blur-xs"
+    >
+      <div
+        data-testid="details-modal-card"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white dark:bg-slate-900 border border-zinc-300 dark:border-slate-700 rounded-sm w-full max-w-4xl max-h-full sm:max-h-[92vh] flex flex-col shadow-xl overflow-hidden"
+      >
         
         {/* Banner dữ liệu giả lập nếu có */}
         {isMockData && (
@@ -54,7 +63,7 @@ export default function DetailedTelemetryModal({
         )}
 
         {/* Tiêu đề Modal */}
-        <div className="p-4 border-b border-zinc-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="p-3 sm:p-4 border-b border-zinc-200 dark:border-slate-800 flex items-center justify-between shrink-0">
           <div>
             <h2 className="text-base font-bold text-zinc-950 dark:text-white">
               Thông số kỹ thuật chi tiết
@@ -151,11 +160,11 @@ export default function DetailedTelemetryModal({
         </div>
 
         {/* Nội dung Tab: Bảng hai cột "Tên thông số : Giá trị" thẳng hàng */}
-        <div className="p-4 overflow-y-auto flex-1">
+        <div className="p-3 sm:p-4 overflow-y-auto flex-1 min-h-0">
 
           {/* TAB 1: ĐỘNG CƠ & ENCODER */}
           {activeTab === 'motors' && (
-            <div className="space-y-4">
+            <div className="space-y-4 overflow-x-auto">
               <table className="lab-table text-xs sm:text-sm">
                 <thead>
                   <tr className="bg-zinc-50 text-zinc-700">
@@ -268,7 +277,7 @@ export default function DetailedTelemetryModal({
 
           {/* TAB 2: CẢM BIẾN QUANG SAI TEMT6000 */}
           {activeTab === 'sensors' && (
-            <div className="space-y-4">
+            <div className="space-y-4 overflow-x-auto">
               <table className="lab-table text-xs sm:text-sm">
                 <thead>
                   <tr className="bg-zinc-50 text-zinc-700">
@@ -339,7 +348,7 @@ export default function DetailedTelemetryModal({
 
           {/* TAB 3: ĐIỆN ÁP & DÒNG ĐIỆN INA226 */}
           {activeTab === 'electrical' && (
-            <div className="space-y-4">
+            <div className="space-y-4 overflow-x-auto">
               <table className="lab-table text-xs sm:text-sm">
                 <thead>
                   <tr className="bg-zinc-50 text-zinc-700">
@@ -377,6 +386,33 @@ export default function DetailedTelemetryModal({
                         : '--'}
                     </td>
                   </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-zinc-600">Dung lượng Ắc quy 12V (FZ0430 #3)</td>
+                    <td colSpan={2} className="py-2 px-3 text-zinc-900 font-semibold">
+                      {(() => {
+                        const bat = system?.battery || {};
+                        const hasBat = Boolean(bat.valid && bat.percent !== null && bat.percent !== undefined);
+                        const batLevels = hasBat
+                          ? (bat.levels ?? (bat.percent <= 0 ? 0 : Math.min(5, Math.ceil(bat.percent / 20))))
+                          : 0;
+                        if (!hasBat) {
+                          return <span className="text-zinc-500 font-normal">Chưa có dữ liệu ắc quy (ESP2 GPIO 8)</span>;
+                        }
+                        return (
+                          <div className="inline-flex flex-wrap items-center gap-2">
+                            <BatteryLevelIcon levels={batLevels} className="w-3.5 h-4 shrink-0" />
+                            <span>{bat.percent}% ({batLevels}/5 nấc)</span>
+                            <span className="font-mono text-zinc-600">
+                              · {bat.voltage !== null && bat.voltage !== undefined ? formatValueOrDash(bat.voltage, 2, 'V') : '-- V'}
+                            </span>
+                            {bat.charging && (
+                              <span className="text-emerald-600 dark:text-emerald-400 text-xs font-semibold">· Đang sạc</span>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </td>
+                  </tr>
                 </tbody>
               </table>
             </div>
@@ -384,7 +420,7 @@ export default function DetailedTelemetryModal({
 
           {/* TAB 4: GIẢI THUẬT FUZZY-PID & PSO */}
           {activeTab === 'fuzzy_pso' && (
-            <div className="space-y-4">
+            <div className="space-y-4 overflow-x-auto">
               {!hasAlgoData ? (
                 <div className="p-6 border border-zinc-200 rounded-sm bg-zinc-50 text-center space-y-2">
                   <span className="font-bold text-zinc-900 block text-sm">
@@ -437,10 +473,10 @@ export default function DetailedTelemetryModal({
         </div>
 
         {/* Nút đóng ở chân modal */}
-        <div className="p-3 border-t border-zinc-200 bg-zinc-50 flex justify-end">
+        <div className="p-3 border-t border-zinc-200 dark:border-slate-800 bg-zinc-50 dark:bg-slate-900 flex justify-end shrink-0">
           <button
             onClick={onClose}
-            className="px-4 py-1.5 text-xs font-semibold text-zinc-800 bg-white hover:bg-zinc-100 border border-zinc-300 rounded-sm cursor-pointer"
+            className="px-4 py-1.5 text-xs font-semibold text-zinc-800 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-zinc-100 dark:hover:bg-slate-700 border border-zinc-300 dark:border-slate-600 rounded-sm cursor-pointer"
           >
             Đóng cửa sổ
           </button>

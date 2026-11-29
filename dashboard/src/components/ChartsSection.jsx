@@ -703,13 +703,13 @@ export default function ChartsSection({
   });
 
   return (
-    <div id="section-charts" className="space-y-4">
+    <div id="section-charts" className="space-y-4 scroll-mt-24 sm:scroll-mt-28">
       {/* ===================================================================== */}
       {/* 2 ĐỒ THỊ LỚN HIỆN TẠI (GIỮ NGUYÊN 100% CẤU TRÚC VÀ VỊ TRÍ) */}
       {/* ===================================================================== */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* ĐỒ THỊ 1: CÔNG SUẤT TRONG NGÀY */}
-        <div className="lab-card p-4 flex flex-col justify-between">
+        <div className="lab-card p-3 sm:p-4 flex flex-col justify-between">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-3 border-b border-zinc-200 dark:border-slate-800">
             <div>
               <h3 className="text-sm font-bold text-zinc-900 dark:text-white flex items-center gap-2">
@@ -965,9 +965,9 @@ export default function ChartsSection({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 max-w-full overflow-x-auto no-scrollbar">
               {/* Chọn trục thời gian: Trong ngày / Nhiều ngày */}
-              <div className="flex items-center border border-zinc-300 dark:border-slate-700 rounded-sm p-0.5 bg-zinc-50 dark:bg-slate-800 text-[11px]">
+              <div className="flex items-center border border-zinc-300 dark:border-slate-700 rounded-sm p-0.5 bg-zinc-50 dark:bg-slate-800 text-[11px] shrink-0">
                 <button
                   onClick={() => setCorrTimeMode('INTRADAY')}
                   className={`px-2 py-0.5 rounded-xs cursor-pointer ${
@@ -1256,8 +1256,14 @@ export default function ChartsSection({
       {/* MODAL PHÓNG TO ĐỒ THỊ (TÍCH LŨY / TRONG NGÀY / TƯƠNG QUAN KẾT HỢP) */}
       {/* ===================================================================== */}
       {expandedChart && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-zinc-300 dark:border-slate-700 rounded-sm w-full max-w-5xl p-5 space-y-4 shadow-2xl">
+        <div
+          onClick={() => setExpandedChart(null)}
+          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 border border-zinc-300 dark:border-slate-700 rounded-sm w-full max-w-5xl max-h-[94dvh] overflow-y-auto p-3 sm:p-5 space-y-3 sm:space-y-4 shadow-2xl"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 dark:border-slate-800 pb-3">
               <h3 className="text-base font-bold text-zinc-900 dark:text-white">
                 {expandedChart === 'intraday'
@@ -1334,7 +1340,7 @@ export default function ChartsSection({
                 </button>
               </div>
             </div>
-            <div className="h-[65vh] w-full">
+            <div className="h-[52vh] sm:h-[65vh] w-full">
               {expandedChart === 'intraday' ? (
                 <Line data={intradayChartData} options={intradayOptions} />
               ) : expandedChart === 'history' ? (

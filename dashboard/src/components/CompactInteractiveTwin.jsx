@@ -2622,7 +2622,7 @@ export default function CompactInteractiveTwin({
 
   return (
     <div
-      className="relative w-full h-[calc(100vh-115px)] min-h-[540px] select-none overflow-hidden"
+      className="relative w-full h-[calc(100dvh-160px)] sm:h-[calc(100vh-115px)] min-h-[380px] sm:min-h-[540px] select-none overflow-hidden"
       onWheel={(e) => {
         if (e.deltaY > 0 && selectedPanel) {
           zoomBackToOverview();
@@ -2636,13 +2636,13 @@ export default function CompactInteractiveTwin({
       />
 
       {/* THANH CHỌN GÓC QUAN SÁT & BẬT/TẮT MÔI TRƯỜNG SÂN THƯỢNG */}
-      <div className="absolute bottom-16 sm:bottom-3 left-3 z-20 flex flex-wrap items-center gap-1.5 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-zinc-300 dark:border-slate-700 rounded-md shadow-lg p-1.5">
+      <div className="absolute top-2 sm:top-auto sm:bottom-3 left-2 right-2 sm:left-3 sm:right-auto z-20 flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-zinc-300 dark:border-slate-700 rounded-md shadow-lg p-1.5">
         {Object.entries(CAMERA_PRESETS).map(([key, preset]) => (
           <button
             key={key}
             type="button"
             onClick={() => handleSelectViewPreset(key)}
-            className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors cursor-pointer ${
+            className={`shrink-0 whitespace-nowrap px-2.5 py-1 text-xs font-semibold rounded transition-colors cursor-pointer ${
               activeViewPreset === key
                 ? 'bg-blue-700 text-white'
                 : 'text-zinc-700 dark:text-slate-200 hover:bg-zinc-100 dark:hover:bg-slate-800'
@@ -2651,11 +2651,11 @@ export default function CompactInteractiveTwin({
             {preset.label}
           </button>
         ))}
-        <div className="w-px h-4 bg-zinc-300 dark:bg-slate-700 mx-0.5" />
+        <div className="w-px h-4 bg-zinc-300 dark:bg-slate-700 mx-0.5 shrink-0" />
         <button
           type="button"
           onClick={() => setShowEnvironment((v) => !v)}
-          className={`px-2.5 py-1 text-xs font-semibold rounded border transition-colors cursor-pointer ${
+          className={`shrink-0 whitespace-nowrap px-2.5 py-1 text-xs font-semibold rounded border transition-colors cursor-pointer ${
             showEnvironment
               ? 'bg-emerald-600/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600/25'
               : 'bg-zinc-100 dark:bg-slate-800 border-zinc-300 dark:border-slate-700 text-zinc-600 dark:text-slate-400'
@@ -2667,7 +2667,7 @@ export default function CompactInteractiveTwin({
 
       {/* BẢNG THÔNG SỐ NỔI KHI NHẤN VÀO TẤM PIN / HỘP ĐIỆN / MẶT TRỜI NOAA */}
       {selectedPanel && (
-        <div className="absolute top-4 right-4 z-20 w-[92%] sm:w-[410px] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-zinc-300 dark:border-slate-700 rounded-sm shadow-2xl p-3.5 space-y-2.5 animate-in fade-in slide-in-from-right-4 duration-300">
+        <div className="absolute inset-x-2 sm:inset-x-auto sm:right-4 top-14 sm:top-4 z-20 sm:w-[410px] max-h-[calc(100%-64px)] overflow-y-auto bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-zinc-300 dark:border-slate-700 rounded-sm shadow-2xl p-3 sm:p-3.5 space-y-2.5 animate-in fade-in slide-in-from-right-4 duration-300">
           <div className="flex items-center justify-between border-b border-zinc-200 dark:border-slate-800 pb-2">
             <h3 className="text-xs sm:text-sm font-bold text-zinc-900 dark:text-white">
               {selectedPanel === 'tracker'

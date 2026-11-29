@@ -44,8 +44,14 @@ export default function EmergencyModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-slate-900 border border-zinc-300 dark:border-slate-700 rounded-md w-full max-w-md shadow-2xl overflow-hidden">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white dark:bg-slate-900 border border-zinc-300 dark:border-slate-700 rounded-md w-full max-w-md shadow-2xl overflow-hidden"
+      >
         
         {/* Header */}
         <div className={`p-4 flex items-center justify-between text-white ${

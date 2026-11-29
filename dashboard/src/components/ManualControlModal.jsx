@@ -99,8 +99,16 @@ export default function ManualControlModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/40 backdrop-blur-xs">
-      <div className="bg-white border border-zinc-300 rounded-sm w-full max-w-2xl max-h-[92vh] flex flex-col shadow-sm">
+    <div
+      data-testid="manual-modal-backdrop"
+      onClick={onClose}
+      className="fixed inset-x-0 top-0 bottom-[calc(62px+env(safe-area-inset-bottom,0px))] sm:inset-0 z-40 sm:z-50 flex items-center justify-center p-2.5 sm:p-6 bg-black/50 backdrop-blur-xs"
+    >
+      <div
+        data-testid="manual-modal-card"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white border border-zinc-300 rounded-sm w-full max-w-2xl max-h-full sm:max-h-[92vh] flex flex-col shadow-xl overflow-hidden"
+      >
         
         {/* Banner cảnh báo Khóa Dừng khẩn cấp / Phủ bạt */}
         {system?.emergencyActive && (
