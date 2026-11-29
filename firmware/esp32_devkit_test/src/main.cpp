@@ -30,7 +30,7 @@
 #include <esp_system.h>
 #include <float.h>
 
-#define CURRENT_FIRMWARE_VERSION "2.3.14"
+#define CURRENT_FIRMWARE_VERSION "2.3.15"
 #define MANUAL_SERIAL_TEST_MODE 0
 
 #include <FastAccelStepper.h>
@@ -1420,13 +1420,13 @@ void enterNightSleepUntil4AM() {
   Serial.println("   [2/4] Truc 1 giu moc Home (0.0°). Truc 2 dua ve nam ngang Zenith (0.0° tilt)...");
   stepPositionControl(2, 0.0f, EL_TRACK_BASE_SPEED_HZ);
 
-  // Chờ Trục 2 chạy đến vị trí Zenith và dừng hẳn (tối đa 65 giây, có giám sát kẹt Encoder thời gian thực)
+  // Chờ Trục 2 chạy đến vị trí Zenith và dừng hẳn (tối đa 80 giây, có giám sát kẹt Encoder thời gian thực)
   unsigned long startWait = millis();
   unsigned long lastZenStallCheckMs = millis();
   int32_t lastZenSteps = stepper2 ? stepper2->getCurrentPosition() : 0;
   int32_t lastZenEnc = getEncoderCount2();
   while ((stepper2 && stepper2->isRunning()) &&
-         (millis() - startWait < 65000)) {
+         (millis() - startWait < 80000)) {
     vTaskDelay(pdMS_TO_TICKS(50));
     esp_task_wdt_reset();
     updateHardwareEncoders();
@@ -1578,7 +1578,7 @@ void executeTestSleepNow() {
   Serial.println(">> [BUOC 2/3] Truc 1 giu moc Home (0.0°). Truc 2 dua ve nam ngang Zenith (0.0° tilt)...");
   stepPositionControl(2, 0.0f, EL_TRACK_BASE_SPEED_HZ);
   unsigned long startWait = millis();
-  while ((stepper2 && stepper2->isRunning()) && (millis() - startWait < 65000)) {
+  while ((stepper2 && stepper2->isRunning()) && (millis() - startWait < 80000)) {
     vTaskDelay(pdMS_TO_TICKS(50));
     esp_task_wdt_reset();
     updateHardwareEncoders();
@@ -1763,7 +1763,7 @@ void moveToAfternoonHoldPosition() {
 
   unsigned long startWait = millis();
   while (((stepper1 && stepper1->isRunning()) || (stepper2 && stepper2->isRunning())) &&
-         (millis() - startWait < 65000)) {
+         (millis() - startWait < 80000)) {
     vTaskDelay(pdMS_TO_TICKS(50));
     esp_task_wdt_reset();
     updateHardwareEncoders();
@@ -4238,7 +4238,7 @@ bool homeAxisToSwitch(int axis) {
   uint32_t creepSpd = (axis == 1) ? 150 : EL_HOME_CREEP_SPEED_HZ;
   int32_t retractExtra1 = (axis == 1) ? 200 : (int32_t)(100.0f * getPulsesPerCountEl());
   int32_t retractExtra2 = (axis == 1) ? 100 : (int32_t)(50.0f * getPulsesPerCountEl());
-  uint32_t timeoutTouch1 = (axis == 1) ? 45000 : 50000;
+  uint32_t timeoutTouch1 = (axis == 1) ? 45000 : 85000;
   // Giới hạn số bước tối đa cho phép khi Homing (Trục 1: 48,000 bước ~225°; Trục 2: 70,000 counts vít me)
   const int32_t maxHomeSteps = (axis == 1) ? 48000 : (int32_t)(70000.0f * getPulsesPerCountEl());
 
@@ -6564,7 +6564,7 @@ void loop() {
     stepPositionControl(2, 0.0f, EL_TRACK_BASE_SPEED_HZ);
     unsigned long tWaitEmg = millis();
     while ((stepper2 && stepper2->isRunning()) &&
-           (millis() - tWaitEmg < 65000)) {
+           (millis() - tWaitEmg < 85000)) {
       vTaskDelay(pdMS_TO_TICKS(50));
       esp_task_wdt_reset();
       updateHardwareEncoders();
