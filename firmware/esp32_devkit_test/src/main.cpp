@@ -27,10 +27,12 @@
 #include <HTTPUpdate.h>
 #include <WiFiClientSecure.h>
 #include <esp_heap_caps.h>
+#include <esp_ota_ops.h>
+#include <esp_partition.h>
 #include <esp_system.h>
 #include <float.h>
 
-#define CURRENT_FIRMWARE_VERSION "2.3.15"
+#define CURRENT_FIRMWARE_VERSION "2.3.18"
 #define MANUAL_SERIAL_TEST_MODE 0
 
 #include <FastAccelStepper.h>
@@ -277,6 +279,17 @@ INA226 inaTracker(0x41, &Wire);
 INA226 inaStatic(0x40, &Wire);
 bool inaTrackerFound = false;
 bool inaStaticFound = false;
+uint8_t inaTrackerAddr = 0;
+uint8_t inaStaticAddr = 0;
+String i2cScanSummary = "UNSCANNED";
+int i2cScanCount = 0;
+int i2cErr68 = -1;
+int i2cErr40 = -1;
+int i2cErr41 = -1;
+int i2cSdaLevelBoot = -1;
+int i2cSclLevelBoot = -1;
+bool rtcHardwareFound = false;
+String rtcSource = "NONE";
 double energyWhTracker = 0.0;
 double energyWhStatic = 0.0;
 float voltTrkLive = 0.0f, currTrkLive = 0.0f, pwrTrkLive = 0.0f;
@@ -1050,22 +1063,44 @@ uint8_t bcdToDec(uint8_t val) { return ((val / 16 * 10) + (val % 16)); }
 
 bool readDS3231(int &year, int &month, int &day, int &hour, int &minute,
                 int &second, float &tempC) {
-  if (i2cMutex && xSemaphoreTake(i2cMutex, pdMS_TO_TICKS(50)) != pdTRUE)
+  auto tryNtpFallback = [&]() -> bool {
+    rtcHardwareFound = false;
+    time_t utcNow = time(nullptr);
+    if (utcNow >= 1700000000L) {
+      time_t vnNow = utcNow + 7L * 3600L;
+      struct tm vnTm;
+      gmtime_r(&vnNow, &vnTm);
+      year = vnTm.tm_year + 1900;
+      month = vnTm.tm_mon + 1;
+      day = vnTm.tm_mday;
+      hour = vnTm.tm_hour;
+      minute = vnTm.tm_min;
+      second = vnTm.tm_sec;
+      tempC = 0.0f;
+      rtcSource = "NTP_FALLBACK";
+      return true;
+    }
+    rtcSource = "NONE";
     return false;
+  };
+
+  if (i2cMutex && xSemaphoreTake(i2cMutex, pdMS_TO_TICKS(50)) != pdTRUE) {
+    return tryNtpFallback();
+  }
 
   Wire.beginTransmission(DS3231_I2C_ADDR);
   Wire.write(0x00); // Bắt đầu đọc từ thanh ghi giây 0x00
   if (Wire.endTransmission() != 0) {
     if (i2cMutex)
       xSemaphoreGive(i2cMutex);
-    return false;
+    return tryNtpFallback();
   }
 
   Wire.requestFrom((uint8_t)DS3231_I2C_ADDR, (uint8_t)7);
   if (Wire.available() < 7) {
     if (i2cMutex)
       xSemaphoreGive(i2cMutex);
-    return false;
+    return tryNtpFallback();
   }
 
   second = bcdToDec(Wire.read() & 0x7F);
@@ -1087,6 +1122,8 @@ bool readDS3231(int &year, int &month, int &day, int &hour, int &minute,
       tempC = (float)msb + ((lsb >> 6) * 0.25f);
     }
   }
+  rtcHardwareFound = true;
+  rtcSource = "DS3231";
   if (i2cMutex)
     xSemaphoreGive(i2cMutex);
   return true;
@@ -1167,9 +1204,9 @@ bool syncDs3231FromNtp(bool waitShort = false) {
   int y = 0, m = 0, d = 0, hh = 0, mm = 0, ss = 0;
   float tC = 0.0f;
   bool readOk = readDS3231(y, m, d, hh, mm, ss, tC);
-  uint32_t rtcEpoch = readOk ? getRtcEpochUTC7() : 0;
+  uint32_t rtcEpoch = (readOk && rtcHardwareFound) ? getRtcEpochUTC7() : 0;
 
-  if (!readOk || y < 2025 || labs((long)utcNow - (long)rtcEpoch) > 5L) {
+  if (rtcHardwareFound && (y < 2025 || labs((long)utcNow - (long)rtcEpoch) > 5L)) {
     if (writeDS3231(vnTm.tm_year + 1900, vnTm.tm_mon + 1, vnTm.tm_mday,
                     vnTm.tm_hour, vnTm.tm_min, vnTm.tm_sec)) {
       Serial.printf(">> [NTP->DS3231 OK] Da dong bo gio VN (UTC+7): %02d:%02d:%02d %02d/%02d/%04d\n",
@@ -1944,6 +1981,40 @@ void checkStallProtection() {
 void updateEnergyAndPower() {
   // 1. Đọc 2 cảm biến INA226 qua I2C Mutex (Yêu cầu 8: bỏ INA_SCALE_FACTOR)
   if (i2cMutex && xSemaphoreTake(i2cMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    // Tự động dò lại mỗi 10s nếu có cảm biến INA226 chưa gắn lúc khởi động hoặc mới gắn thêm
+    static unsigned long lastInaRetryMs = 0;
+    if ((!inaTrackerFound || !inaStaticFound) && (millis() - lastInaRetryMs >= 10000UL)) {
+      lastInaRetryMs = millis();
+      if (!inaTrackerFound) {
+        const uint8_t trkAddrs[2] = {0x41, 0x44};
+        for (int k = 0; k < 2; k++) {
+          Wire.beginTransmission(trkAddrs[k]);
+          if (Wire.endTransmission() == 0) {
+            inaTracker = INA226(trkAddrs[k], &Wire);
+            inaTracker.begin();
+            inaTracker.setMaxCurrentShunt((float)MAX_EXPECTED_CURRENT_A, globalShuntTrk > 0.001f ? globalShuntTrk : SHUNT_RESISTOR_OHM);
+            inaTrackerFound = true;
+            inaTrackerAddr = trkAddrs[k];
+            i2cErr41 = (trkAddrs[k] == 0x41) ? 0 : i2cErr41;
+            Serial.printf(">> [INA226 #1 AUTO-RECOVER] Phat hien INA226 Tracker tai 0x%02X!\n", trkAddrs[k]);
+            break;
+          }
+        }
+      }
+      if (!inaStaticFound) {
+        Wire.beginTransmission(0x40);
+        if (Wire.endTransmission() == 0) {
+          inaStatic = INA226(0x40, &Wire);
+          inaStatic.begin();
+          inaStatic.setMaxCurrentShunt((float)MAX_EXPECTED_CURRENT_A, globalShuntSta > 0.001f ? globalShuntSta : SHUNT_RESISTOR_OHM);
+          inaStaticFound = true;
+          inaStaticAddr = 0x40;
+          i2cErr40 = 0;
+          Serial.println(">> [INA226 #2 AUTO-RECOVER] Phat hien INA226 Static tai 0x40!");
+        }
+      }
+    }
+
     if (inaTrackerFound) {
       voltTrkLive = inaTracker.getBusVoltage();
       // Đọc dòng trực tiếp từ Shunt Voltage vi sai (I = V_shunt / R_shunt)
@@ -2124,10 +2195,36 @@ void scanI2CBus() {
   Serial.println(
       ">> [I2C SCANNER] Bat dau quet bus I2C (SDA: GPIO 8, SCL: GPIO 9)...");
   int nDevices = 0;
+  int consecutiveTimeouts = 0;
+  String foundList = "";
   for (byte address = 1; address < 127; ++address) {
     Wire.beginTransmission(address);
     byte error = Wire.endTransmission();
+    if (address == 0x68) i2cErr68 = (int)error;
+    if (address == 0x40) i2cErr40 = (int)error;
+    if (address == 0x41) i2cErr41 = (int)error;
+    if (error == 5) {
+      consecutiveTimeouts++;
+      if (consecutiveTimeouts >= 5) {
+        Serial.println("   [!] Bus I2C bi treo timeout lien tiep (err=5) -> Thoat quet nhanh, chi kiem tra 0x40/0x41/0x68!");
+        const byte keyAddrs[3] = {0x40, 0x41, 0x68};
+        for (int k = 0; k < 3; k++) {
+          Wire.beginTransmission(keyAddrs[k]);
+          byte kErr = Wire.endTransmission();
+          if (keyAddrs[k] == 0x40) i2cErr40 = (int)kErr;
+          if (keyAddrs[k] == 0x41) i2cErr41 = (int)kErr;
+          if (keyAddrs[k] == 0x68) i2cErr68 = (int)kErr;
+        }
+        break;
+      }
+    } else {
+      consecutiveTimeouts = 0;
+    }
     if (error == 0) {
+      char hexBuf[8];
+      snprintf(hexBuf, sizeof(hexBuf), "0x%02X", address);
+      if (foundList.length() > 0) foundList += ",";
+      foundList += hexBuf;
       Serial.printf("   [+] Tim thay thiet bi tai 0x%02X: ", address);
       if (address == 0x68)
         Serial.print("RTC DS3231 [CHIP CHINH]");
@@ -2142,7 +2239,10 @@ void scanI2CBus() {
       Serial.println();
       nDevices++;
     }
+    yield();
   }
+  i2cScanCount = nDevices;
+  i2cScanSummary = (nDevices > 0) ? foundList : "NONE";
   if (nDevices == 0) {
     Serial.println("   [!] Khong tim thay thiet bi I2C nao tren bus.");
     Serial.println("   -> Kiem tra: Day VCC 3.3V, GND, SDA (G8) va SCL (G9) co "
@@ -3210,7 +3310,7 @@ void pushTelemetryToFirebase() {
   trk.set("power", pwrTrkLive);
   trk.set("dailyEnergyWh", (float)energyWhTracker);
 
-  // Đọc RTC an toàn qua Mutex
+  // Đọc RTC an toàn qua Mutex (tự động fallback sang WiFi NTP nếu DS3231 mất kết nối)
   int y, m, d, hh, mm, ss;
   float tC = 0.0f;
   if (readDS3231(y, m, d, hh, mm, ss, tC)) {
@@ -3218,8 +3318,23 @@ void pushTelemetryToFirebase() {
     snprintf(timeStr, sizeof(timeStr), "%02d:%02d:%02d %02d/%02d/%04d", hh, mm,
              ss, d, m, y);
     trk.set("rtcTime", timeStr);
-    trk.set("rtcTemp", tC);
+    if (rtcHardwareFound) {
+      trk.set("rtcTemp", tC);
+    }
   }
+  trk.set("rtc_source", rtcSource);
+  trk.set("rtc_hw_found", rtcHardwareFound);
+  trk.set("i2c_devices", i2cScanSummary);
+  trk.set("i2c_count", i2cScanCount);
+  trk.set("i2c_sda_boot", i2cSdaLevelBoot);
+  trk.set("i2c_scl_boot", i2cSclLevelBoot);
+  trk.set("i2c_err_68", i2cErr68);
+  trk.set("i2c_err_40", i2cErr40);
+  trk.set("i2c_err_41", i2cErr41);
+  trk.set("ina1_found", inaTrackerFound);
+  trk.set("ina1_addr", (int)inaTrackerAddr);
+  trk.set("ina2_found", inaStaticFound);
+  trk.set("ina2_addr", (int)inaStaticAddr);
 
   // 1. Du lieu Tam Co Dinh (A12: doc tu ParamRegistry)
   FirebaseJson sta;
@@ -3315,17 +3430,87 @@ void pushTelemetryToFirebase() {
 }
 
 // =========================================================================
-// THỰC THI NÂNG CẤP FIRMWARE TỪ XA QUA CLOUD (FOTA - CLOUD OTA)
+// THỰC THI NÂNG CẤP FIRMWARE TỪ XA QUA CLOUD (FOTA 64KB ERASE/WRITE VERIFY)
 // =========================================================================
+static bool esp1EraseVerifyBlock64K(const esp_partition_t *part, size_t blkOff,
+                                    uint8_t *checkBuf, uint32_t &retryCounter) {
+  auto isBlockAllFf = [&]() -> bool {
+    for (size_t s = 0; s < 0x10000UL; s += 4096UL) {
+      if (esp_partition_read(part, blkOff + s, checkBuf, 4096UL) != ESP_OK) {
+        return false;
+      }
+      for (size_t i = 0; i < 4096UL; i++) {
+        if (checkBuf[i] != 0xFF) return false;
+      }
+    }
+    return true;
+  };
+
+  for (int attempt = 1; attempt <= 8; attempt++) {
+    lastCore0HeartbeatMs = millis();
+    esp_err_t e = esp_partition_erase_range(part, blkOff, 0x10000UL);
+    delay(30);
+    if (e == ESP_OK && isBlockAllFf()) {
+      return true;
+    }
+    if ((part->address + blkOff) < 0x020000UL) {
+      for (size_t s = 0; s < 0x10000UL; s += 4096UL) {
+        esp_partition_erase_range(part, blkOff + s, 4096UL);
+      }
+      delay(30);
+      if (isBlockAllFf()) {
+        return true;
+      }
+    }
+    retryCounter++;
+    Serial.printf(">> [FOTA ERASE RETRY] Block 0x%06X lan %d/8 (err=%s) -> cho 250ms...\n",
+                  (unsigned)(part->address + blkOff), attempt, esp_err_to_name(e));
+    delay(250);
+  }
+  return false;
+}
+
+static bool esp1WriteVerifyChunk(const esp_partition_t *part, size_t offset,
+                                 const uint8_t *data, size_t len,
+                                 uint8_t *verifyBuf, uint32_t &retryCounter) {
+  for (int attempt = 1; attempt <= 5; attempt++) {
+    lastCore0HeartbeatMs = millis();
+    esp_err_t w = esp_partition_write(part, offset, data, len);
+    esp_err_t r = (w == ESP_OK) ? esp_partition_read(part, offset, verifyBuf, len) : w;
+    if (w == ESP_OK && r == ESP_OK && memcmp(data, verifyBuf, len) == 0) {
+      return true;
+    }
+    if (w == ESP_OK && r == ESP_OK) {
+      for (size_t i = 0; i < len; i++) {
+        if (verifyBuf[i] != data[i] && ((verifyBuf[i] & data[i]) != data[i])) {
+          Serial.printf(">> [FOTA WRITE FAIL] Bit 0->1 khong the ghi tai 0x%06X (flash=0x%02X, want=0x%02X)\n",
+                        (unsigned)(part->address + offset + i), verifyBuf[i], data[i]);
+          return false;
+        }
+      }
+    }
+    retryCounter++;
+    Serial.printf(">> [FOTA WRITE RETRY] Offset 0x%06X (%u B) lan %d/5 (err=%s)\n",
+                  (unsigned)(part->address + offset), (unsigned)len, attempt,
+                  esp_err_to_name(r));
+    delay(25);
+  }
+  return false;
+}
+
 void executeCloudFOTA(const String &fotaUrl, const String &targetVersion) {
-  if (fotaUrl.length() == 0) return;
+  String trimmedUrl = fotaUrl;
+  trimmedUrl.trim();
+  if (trimmedUrl.length() <= 12 || (!trimmedUrl.startsWith("https://") && !trimmedUrl.startsWith("http://"))) {
+    return;
+  }
 
   otaInProgress = true;
   lastCore0HeartbeatMs = millis();
 
   Serial.println("\n=======================================================");
-  Serial.printf(">> [FOTA START] Nhan lenh cap nhat firmware tu xa qua Cloud!\n");
-  Serial.printf(">> URL: %s\n", fotaUrl.c_str());
+  Serial.printf(">> [ESP1 FOTA START] Nhan lenh cap nhat firmware tu xa!\n");
+  Serial.printf(">> URL: %s\n", trimmedUrl.c_str());
   if (targetVersion.length() > 0) {
     Serial.printf(">> Phien ban dich: %s (Hien tai: %s)\n", targetVersion.c_str(), CURRENT_FIRMWARE_VERSION);
   }
@@ -3339,73 +3524,267 @@ void executeCloudFOTA(const String &fotaUrl, const String &targetVersion) {
 
   // 2. Cap nhat Firebase trang thai DOWNLOADING
   FirebaseJson otaStatus;
+  otaStatus.set("trigger", false);
   otaStatus.set("status", "DOWNLOADING");
   otaStatus.set("progress", 0);
   otaStatus.set("target_version", targetVersion);
   otaStatus.set("current_version", CURRENT_FIRMWARE_VERSION);
-  otaStatus.set("url", fotaUrl);
+  otaStatus.set("url", trimmedUrl);
   otaStatus.set("error", "");
-  safeSetJsonFbdo("/solar/ota", &otaStatus);
+  safeUpdateNodeFbdo("/solar/ota", &otaStatus, 3000);
 
-  // Giai phong BearSSL cache cua fbdo truoc khi tai HTTPUpdate
+  // 3. Giai phong BearSSL cache cua fbdo truoc khi tai
   if (fbdoMutex && xSemaphoreTake(fbdoMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
     fbdo.clear();
     xSemaphoreGive(fbdoMutex);
   }
+  delay(50);
 
-  // 3. Cau hinh HTTPUpdate
-  httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  httpUpdate.rebootOnUpdate(true); // Tu khoi dong lai ngay khi nap xong 100% tranh treo socket Firebase
+  const esp_partition_t *updatePart = esp_ota_get_next_update_partition(NULL);
+  bool fotaOk = false;
+  String failReason = "";
+  size_t totalSize = 0;
+  size_t bytesWritten = 0;
+  uint32_t eraseRetries = 0;
+  uint32_t writeRetries = 0;
 
-  static unsigned long lastProgressPrint = 0;
-  httpUpdate.onProgress([](size_t current, size_t total) {
-    lastCore0HeartbeatMs = millis();
-    if (total > 0) {
-      int pct = (int)((current * 100) / total);
-      if (millis() - lastProgressPrint >= 1500 || pct == 100) {
-        lastProgressPrint = millis();
-        Serial.printf(">> [FOTA] Tien do tai & ghi Flash: %d%% (%u / %u bytes)\n", pct, (unsigned)current, (unsigned)total);
+  uint8_t *chunkBuf = (uint8_t *)malloc(4096UL);
+  uint8_t *verifyBuf = (uint8_t *)malloc(4096UL);
+  vTaskPrioritySet(NULL, 1);
+
+  if (!updatePart) {
+    failReason = "No next OTA partition found";
+  } else if (!chunkBuf || !verifyBuf) {
+    failReason = "Out of heap for 4KB OTA buffers";
+  } else {
+    bool isHttps = trimmedUrl.startsWith("https://");
+    int contentLen = -1;
+    int headCode = 0;
+
+    // Pha 1: HTTP HEAD lay kich thuoc firmware
+    {
+      HTTPClient http;
+      http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+      http.setConnectTimeout(25000);
+      http.setTimeout(25000);
+      http.useHTTP10(true);
+      bool began = false;
+      WiFiClientSecure secClient;
+      WiFiClient plainClient;
+      if (isHttps) {
+        secClient.setInsecure();
+        secClient.setTimeout(25);
+        began = http.begin(secClient, trimmedUrl);
+      } else {
+        plainClient.setTimeout(25);
+        began = http.begin(plainClient, trimmedUrl);
+      }
+      if (!began) {
+        failReason = "HTTP HEAD begin failed";
+      } else {
+        headCode = http.sendRequest("HEAD");
+        contentLen = http.getSize();
+        http.end();
       }
     }
-  });
 
-  t_httpUpdate_return ret;
-  vTaskPrioritySet(NULL, 1); // Tam nang uu tien de tai nhanh khi dong bo TCP
-  if (fotaUrl.startsWith("https://")) {
-    WiFiClientSecure secureClient;
-    secureClient.setInsecure(); // Bo qua xac thuc chung chi SSL (cho phep tai tu GitHub/CDN an toan)
-    secureClient.setTimeout(25);
-    ret = httpUpdate.update(secureClient, fotaUrl);
-  } else {
-    WiFiClient client;
-    client.setTimeout(25);
-    ret = httpUpdate.update(client, fotaUrl);
+    if (failReason.length() == 0) {
+      if (headCode != HTTP_CODE_OK || contentLen <= 4096 || (size_t)contentLen > updatePart->size) {
+        char buf[96];
+        snprintf(buf, sizeof(buf), "Invalid HEAD code=%d size=%d partMax=%u",
+                 headCode, contentLen, (unsigned)updatePart->size);
+        failReason = buf;
+      } else {
+        totalSize = (size_t)contentLen;
+      }
+    }
+
+    // Pha 2: Pre-erase 64KB + verify 0xFF
+    if (failReason.length() == 0) {
+      size_t eraseSize = (totalSize + 0xFFFFUL) & ~0xFFFFUL;
+      if (eraseSize > updatePart->size) {
+        failReason = "Aligned erase size exceeds OTA partition";
+      } else {
+        Serial.printf(">> [ESP1 FOTA ERASE] Xoa %u KB (%s @ 0x%06X) theo block 64KB...\n",
+                      (unsigned)(eraseSize / 1024UL), updatePart->label,
+                      (unsigned)updatePart->address);
+        for (size_t blkOff = 0; blkOff < eraseSize; blkOff += 0x10000UL) {
+          if (!esp1EraseVerifyBlock64K(updatePart, blkOff, verifyBuf, eraseRetries)) {
+            char buf[64];
+            snprintf(buf, sizeof(buf), "64KB erase verify failed at 0x%06X",
+                     (unsigned)(updatePart->address + blkOff));
+            failReason = buf;
+            break;
+          }
+        }
+      }
+    }
+
+    // Pha 3: HTTP GET stream 4KB + write verify
+    uint8_t first16[16];
+    memset(first16, 0xFF, sizeof(first16));
+
+    if (failReason.length() == 0) {
+      HTTPClient http;
+      http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+      http.setConnectTimeout(25000);
+      http.setTimeout(25000);
+      http.useHTTP10(true);
+      bool began = false;
+      WiFiClientSecure secClient;
+      WiFiClient plainClient;
+      if (isHttps) {
+        secClient.setInsecure();
+        secClient.setTimeout(25);
+        began = http.begin(secClient, trimmedUrl);
+      } else {
+        plainClient.setTimeout(25);
+        began = http.begin(plainClient, trimmedUrl);
+      }
+
+      if (!began) {
+        failReason = "HTTP GET begin failed";
+      } else {
+        int getCode = http.GET();
+        int getLen = http.getSize();
+        if (getCode != HTTP_CODE_OK || (getLen >= 0 && (size_t)getLen != totalSize)) {
+          char buf[80];
+          snprintf(buf, sizeof(buf), "Invalid GET code=%d len=%d expected=%u",
+                   getCode, getLen, (unsigned)totalSize);
+          failReason = buf;
+        } else {
+          WiFiClient *stream = http.getStreamPtr();
+          size_t bufFill = 0;
+          unsigned long lastDataMs = millis();
+          unsigned long lastProgressPrint = 0;
+
+          while (bytesWritten + bufFill < totalSize) {
+            lastCore0HeartbeatMs = millis();
+            int avail = stream ? stream->available() : 0;
+            if (avail > 0) {
+              size_t toRead = (size_t)avail;
+              size_t space = 4096UL - bufFill;
+              size_t remainTotal = totalSize - (bytesWritten + bufFill);
+              if (toRead > space) toRead = space;
+              if (toRead > remainTotal) toRead = remainTotal;
+              int got = stream->read(chunkBuf + bufFill, toRead);
+              if (got > 0) {
+                bufFill += (size_t)got;
+                lastDataMs = millis();
+              }
+            } else {
+              if (!http.connected()) {
+                failReason = "HTTP stream closed early";
+                break;
+              }
+              if (millis() - lastDataMs > 25000UL) {
+                failReason = "HTTP stream stall timeout (>25s)";
+                break;
+              }
+              delay(1);
+            }
+
+            if (bufFill == 4096UL || (bytesWritten + bufFill == totalSize)) {
+              bool writeOk = false;
+              if (bytesWritten == 0) {
+                if (bufFill < 16 || chunkBuf[0] != 0xE9) {
+                  failReason = "Invalid ESP32-S3 magic byte (expected 0xE9)";
+                  break;
+                }
+                memcpy(first16, chunkBuf, 16);
+                writeOk = esp1WriteVerifyChunk(updatePart, 16, chunkBuf + 16,
+                                               bufFill - 16, verifyBuf, writeRetries);
+              } else {
+                writeOk = esp1WriteVerifyChunk(updatePart, bytesWritten, chunkBuf,
+                                               bufFill, verifyBuf, writeRetries);
+              }
+              if (!writeOk) {
+                char buf[80];
+                snprintf(buf, sizeof(buf), "Write verify failed at offset 0x%06X",
+                         (unsigned)bytesWritten);
+                failReason = buf;
+                break;
+              }
+
+              bytesWritten += bufFill;
+              bufFill = 0;
+              int pct = (int)((bytesWritten * 100UL) / totalSize);
+              if (millis() - lastProgressPrint >= 1500UL || bytesWritten == totalSize) {
+                lastProgressPrint = millis();
+                Serial.printf(">> [ESP1 FOTA] Tai & xac minh: %d%% (%u / %u B | wr_retry=%lu)\n",
+                              pct, (unsigned)bytesWritten, (unsigned)totalSize,
+                              (unsigned long)writeRetries);
+              }
+            }
+          }
+        }
+        http.end();
+      }
+    }
+
+    if (failReason.length() == 0 && bytesWritten != totalSize) {
+      char buf[80];
+      snprintf(buf, sizeof(buf), "Incomplete download %u / %u bytes",
+               (unsigned)bytesWritten, (unsigned)totalSize);
+      failReason = buf;
+    }
+
+    // Pha 4: Ghi 16 byte header (0xE9) & kich hoat phan vung moi
+    if (failReason.length() == 0) {
+      if (!esp1WriteVerifyChunk(updatePart, 0, first16, 16, verifyBuf, writeRetries)) {
+        failReason = "Failed to write/verify header bytes 0..15";
+      } else {
+        esp_err_t bootErr = esp_ota_set_boot_partition(updatePart);
+        if (bootErr != ESP_OK) {
+          failReason = "esp_ota_set_boot_partition failed: " + String(esp_err_to_name(bootErr));
+        } else {
+          fotaOk = true;
+        }
+      }
+    }
   }
 
-  if (ret == HTTP_UPDATE_OK) {
-    Serial.println("\n>> [FOTA SUCCESS] Ghi Flash thanh cong 100%! Dang luu trang thai...");
-    otaStatus.set("status", "SUCCESS");
-    otaStatus.set("progress", 100);
-    otaStatus.set("current_version", targetVersion.length() > 0 ? targetVersion : "NEW_VERSION");
-    safeSetJsonFbdo("/solar/ota", &otaStatus);
+  if (chunkBuf) free(chunkBuf);
+  if (verifyBuf) free(verifyBuf);
+
+  if (fbdoMutex && xSemaphoreTake(fbdoMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+    fbdo.setBSSLBufferSize(8192, 4096);
+    fbdo.setResponseSize(4096);
+    xSemaphoreGive(fbdoMutex);
+  }
+  delay(200);
+
+  FirebaseJson finalOta;
+  finalOta.set("trigger", false);
+  finalOta.set("url", trimmedUrl);
+  finalOta.set("target_version", targetVersion);
+  if (updatePart) {
+    finalOta.set("target_partition", updatePart->label);
+  }
+  finalOta.set("bytes_written", (int)bytesWritten);
+  finalOta.set("erase_retries", (int)eraseRetries);
+  finalOta.set("write_retries", (int)writeRetries);
+
+  if (fotaOk) {
+    Serial.printf("\n>> [ESP1 FOTA SUCCESS] Ghi & xac minh 100%% (%u B, er_retry=%lu, wr_retry=%lu)!\n",
+                  (unsigned)bytesWritten, (unsigned long)eraseRetries, (unsigned long)writeRetries);
+    finalOta.set("status", "SUCCESS");
+    finalOta.set("progress", 100);
+    finalOta.set("current_version", targetVersion.length() > 0 ? targetVersion : CURRENT_FIRMWARE_VERSION);
+    finalOta.set("error", "");
+    safeUpdateNodeFbdo("/solar/ota", &finalOta, 3000);
     delay(1000);
-    Serial.println(">> [FOTA] Khoi dong lai ESP32 de chay firmware moi...");
+    Serial.println(">> [ESP1 FOTA] Khoi dong lai ESP32 de chay firmware moi...");
     ESP.restart();
-  } else if (ret == HTTP_UPDATE_NO_UPDATES) {
-    Serial.println(">> [FOTA] Khong co ban cap nhat moi.");
-    otaStatus.set("status", "NO_UPDATES");
-    safeSetJsonFbdo("/solar/ota", &otaStatus);
-    otaInProgress = false;
-    vTaskPrioritySet(NULL, tskIDLE_PRIORITY);
-    if (stepper1) stepper1->enableOutputs();
-    if (stepper2) stepper2->enableOutputs();
+    return;
   } else {
-    String err = httpUpdate.getLastErrorString();
-    int errCode = httpUpdate.getLastError();
-    Serial.printf(">> [FOTA ERROR] Loi (%d): %s\n", errCode, err.c_str());
-    otaStatus.set("status", "FAILED");
-    otaStatus.set("error", err);
-    safeSetJsonFbdo("/solar/ota", &otaStatus);
+    int failPct = (totalSize > 0) ? (int)((bytesWritten * 100UL) / totalSize) : 0;
+    Serial.printf(">> [ESP1 FOTA ERROR] %s\n", failReason.c_str());
+    finalOta.set("status", "FAILED");
+    finalOta.set("progress", failPct);
+    finalOta.set("current_version", CURRENT_FIRMWARE_VERSION);
+    finalOta.set("error", failReason);
+    safeUpdateNodeFbdo("/solar/ota", &finalOta, 3000);
     otaInProgress = false;
     vTaskPrioritySet(NULL, tskIDLE_PRIORITY);
     if (stepper1) stepper1->enableOutputs();
@@ -3923,6 +4302,14 @@ void telemetryTask(void *pvParameters) {
     }
 
     rtcWdtTelStage = 4;
+    // Tự động đồng bộ WiFi NTP dự phòng khi chưa có giờ hợp lệ
+    if (!otaInProgress && WiFi.status() == WL_CONNECTED &&
+        (!ntpRtcSyncedOnce || time(nullptr) < 1700000000L) &&
+        (lastNtpSyncAttemptMs == 0 || (now - lastNtpSyncAttemptMs >= 15000UL))) {
+      lastNtpSyncAttemptMs = now;
+      syncDs3231FromNtp(false);
+    }
+
     // Kiểm tra cờ kích hoạt FOTA từ xa qua nhánh /solar/ota mỗi 15s (phản hồi nhanh)
     static unsigned long lastFotaCheck = 0;
     if (!otaInProgress && now - lastFotaCheck >= 15000) {
@@ -5138,10 +5525,16 @@ void setup() {
   Serial.println(">> Dang khoi tao bus I2C (SDA: GPIO 8, SCL: GPIO 9)...");
   if (!i2cMutex)
     i2cMutex = xSemaphoreCreateMutex();
+  pinMode(I2C_SDA_PIN, INPUT);
+  pinMode(I2C_SCL_PIN, INPUT);
+  delay(5);
+  i2cSdaLevelBoot = digitalRead(I2C_SDA_PIN);
+  i2cSclLevelBoot = digitalRead(I2C_SCL_PIN);
   Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN, 100000); // Chuẩn 100 kHz
   Wire.setTimeOut(25); // Timeout 25ms: Neu day long hoac cam nguoc thi bo qua,
                        // khong bi treo!
   pinMode(DS3231_SQW_PIN, INPUT_PULLUP);
+  delay(50);
 
   // Khởi tạo hàng đợi Offline LittleFS (Mục 2 & Mục 9)
   OfflineQueue.begin();
@@ -5178,68 +5571,57 @@ void setup() {
                    "chuan (UNVERIFIED)! Hay chay Bench B7/B8.");
   }
 
-  // Khởi tạo 2 cảm biến đo dòng/áp INA226
-  // Khởi tạo 2 cảm biến đo dòng/áp INA226 (Tracker: 0x41, Static: 0x40)
-  if (inaTracker.begin()) {
-    inaTrackerFound = true;
-    inaTracker.setMaxCurrentShunt(maxCurrTrk, shuntTrk);
-    Serial.printf(">> [INA226 #1 OK] Da tim thay INA226 (0x41 - Tam Xoay "
-                  "Tracker)! Shunt: %.4f ohm, MaxCurr: %.1f A\n",
-                  shuntTrk, maxCurrTrk);
-  } else {
-    inaTracker = INA226(0x44, &Wire);
-    if (inaTracker.begin()) {
-      inaTrackerFound = true;
-      inaTracker.setMaxCurrentShunt(maxCurrTrk, shuntTrk);
-      Serial.printf(">> [INA226 #1 OK] Da tim thay INA226 (0x44 - Tam Xoay "
-                    "Tracker)! Shunt: %.4f ohm, MaxCurr: %.1f A\n",
-                    shuntTrk, maxCurrTrk);
-    } else {
-      inaTracker = INA226(0x40, &Wire);
-      if (inaTracker.begin()) {
-        inaTrackerFound = true;
-        inaTracker.setMaxCurrentShunt(maxCurrTrk, shuntTrk);
-        Serial.printf(">> [INA226 #1 OK] Da tim thay INA226 (0x40 - Tam Xoay "
-                      "Tracker)! Shunt: %.4f ohm, MaxCurr: %.1f A\n",
-                      shuntTrk, maxCurrTrk);
-      } else {
-        Serial.println(">> [INA226 #1 --] Chua tim thay INA226 (Tam Tracker - da "
-                       "thu 0x41, 0x44 va 0x40)");
-      }
+  // 7. Quét thiết bị I2C TRƯỚC khi khởi tạo INA226 để ổn định bus & lấy i2cErr40/41/68
+  scanI2CBus();
+
+  auto probeI2cAddr = [](uint8_t addr) -> bool {
+    for (int t = 0; t < 3; t++) {
+      Wire.beginTransmission(addr);
+      if (Wire.endTransmission() == 0) return true;
+      delay(15);
     }
+    return false;
+  };
+
+  // Khởi tạo 2 cảm biến đo dòng/áp INA226 (Tách địa chỉ cứng, tuyệt đối không cướp 0x40 của Static!)
+  // Tracker (#1): 0x41 (A0=VCC) hoặc fallback 0x44 (A0=SDA)
+  // Static  (#2): 0x40 (mặc định A0/A1 để hở)
+  uint8_t foundTrkAddr = 0;
+  if (i2cErr41 == 0 || probeI2cAddr(0x41)) {
+    foundTrkAddr = 0x41;
+  } else if (probeI2cAddr(0x44)) {
+    foundTrkAddr = 0x44;
+  }
+  if (foundTrkAddr != 0) {
+    inaTracker = INA226(foundTrkAddr, &Wire);
+    inaTracker.begin();
+    inaTracker.setMaxCurrentShunt(maxCurrTrk, shuntTrk);
+    inaTrackerFound = true;
+    inaTrackerAddr = foundTrkAddr;
+    Serial.printf(">> [INA226 #1 OK] Da tim thay INA226 (0x%02X - Tam Xoay "
+                  "Tracker)! Shunt: %.4f ohm, MaxCurr: %.1f A\n",
+                  foundTrkAddr, shuntTrk, maxCurrTrk);
+  } else {
+    inaTrackerFound = false;
+    inaTrackerAddr = 0;
+    Serial.println(">> [INA226 #1 --] Chua tim thay INA226 Tracker (chi quet 0x41, 0x44; giu nguyen 0x40 cho Static)");
   }
 
-  if (inaStatic.begin()) {
-    inaStaticFound = true;
+  if (i2cErr40 == 0 || probeI2cAddr(0x40)) {
+    inaStatic = INA226(0x40, &Wire);
+    inaStatic.begin();
     inaStatic.setMaxCurrentShunt(maxCurrSta, shuntSta);
+    inaStaticFound = true;
+    inaStaticAddr = 0x40;
     Serial.printf(">> [INA226 #2 OK] Da tim thay INA226 (0x40 - Tam Co Dinh "
                   "Static)! Shunt: %.4f ohm, MaxCurr: %.1f A\n",
                   shuntSta, maxCurrSta);
   } else {
-    inaStatic = INA226(0x44, &Wire);
-    if (inaStatic.begin()) {
-      inaStaticFound = true;
-      inaStatic.setMaxCurrentShunt(maxCurrSta, shuntSta);
-      Serial.printf(">> [INA226 #2 OK] Da tim thay INA226 (0x44 - Tam Co Dinh "
-                    "Static)! Shunt: %.4f ohm, MaxCurr: %.1f A\n",
-                    shuntSta, maxCurrSta);
-    } else {
-      inaStatic = INA226(0x41, &Wire);
-      if (inaStatic.begin()) {
-        inaStaticFound = true;
-        inaStatic.setMaxCurrentShunt(maxCurrSta, shuntSta);
-        Serial.printf(">> [INA226 #2 OK] Da tim thay INA226 (0x41 - Tam Co Dinh "
-                      "Static)! Shunt: %.4f ohm, MaxCurr: %.1f A\n",
-                      shuntSta, maxCurrSta);
-      } else {
-        Serial.println(
-            ">> [INA226 #2 --] Chua tim thay INA226 (0x40, 0x44, 0x41 - Tam Co Dinh)");
-      }
-    }
+    inaStaticFound = false;
+    inaStaticAddr = 0;
+    Serial.println(">> [INA226 #2 --] Chua tim thay INA226 Static tai dia chi mac dinh 0x40");
   }
 
-  // 7. Quét thiết bị I2C và in giờ RTC ban đầu
-  scanI2CBus();
   printRTCStatus();
 
   // Khôi phục năng lượng tích lũy trong ngày từ Flash NVS (A4)
@@ -5398,6 +5780,7 @@ void setup() {
     Serial.printf(">> [OTA LOI] Error [%u]\n", error);
   });
   ArduinoOTA.begin();
+  esp_ota_mark_app_valid_cancel_rollback();
   Serial.println(">> [OTA OK] San sang nhan nap firmware qua WiFi (Port 3232, "
                  "Host: esp32-solar-tracker.local)!");
 #endif
