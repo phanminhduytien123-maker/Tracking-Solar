@@ -1029,6 +1029,121 @@ export default function App() {
     }));
   };
 
+  const relayTestMockTimerRef = useRef(null);
+  useEffect(() => {
+    return () => {
+      if (relayTestMockTimerRef.current) clearTimeout(relayTestMockTimerRef.current);
+    };
+  }, []);
+
+  const handleSetVocIscAutoPaused = async (paused) => {
+    const pausedBool = Boolean(paused);
+    if (dataSource === 'firebase') {
+      await firebaseServiceRef.current.setVocIscAutoPaused(pausedBool);
+    } else if (dataSource === 'mock' && mockEngineRef.current) {
+      mockEngineRef.current.autoMeasurePaused = pausedBool;
+    }
+    setTelemetry((prev) => ({
+      ...prev,
+      system: {
+        ...prev.system,
+        autoMeasurePaused: pausedBool,
+        relayTest: {
+          ...(prev.system?.relayTest || {}),
+          autoPaused: pausedBool,
+          result: pausedBool
+            ? 'Đã khóa đo tự động Voc/Isc. An toàn để test từng Relay.'
+            : (prev.system?.relayTest?.result || 'Đã mở lại chu kỳ đo Voc/Isc tự động.')
+        }
+      }
+    }));
+  };
+
+  const handleRelayTestCommand = async (cmd, durationSec = 10) => {
+    if (dataSource === 'firebase') {
+      return await firebaseServiceRef.current.sendRelayTestCommand(cmd, durationSec);
+    }
+    if (dataSource === 'mock') {
+      const ts = Date.now();
+      if (relayTestMockTimerRef.current) clearTimeout(relayTestMockTimerRef.current);
+      const mockNextStates = { a: false, b: false, c: false, d: false, e: false };
+      let pendingMsg = 'Đang xử lý test Relay...';
+      let doneMsg = 'Đã hoàn tất test Relay (Mock).';
+      if (cmd === 'off') {
+        mockEngineRef.current.relayTest = {
+          ...(mockEngineRef.current.relayTest || {}),
+          active: false,
+          cmd: 'idle',
+          ok: true,
+          tsAck: ts,
+          remainSec: 0,
+          states: mockNextStates,
+          result: 'Đã ngắt an toàn tất cả Relay A-B-C-D.'
+        };
+        setTelemetry((prev) => ({
+          ...prev,
+          system: { ...prev.system, relayTest: { ...mockEngineRef.current.relayTest, autoPaused: Boolean(prev.system?.autoMeasurePaused) } }
+        }));
+        return { ok: true, ts };
+      }
+      if (cmd === 'hold_a') {
+        mockNextStates.a = true;
+        pendingMsg = 'Đang hút Relay A (G38 - Cắt tải Xoay)...';
+        doneMsg = `OK Relay A (G38 - Cắt tải Xoay): Đã hút ${durationSec}s → Nhả an toàn | Voc_trk=18.42V, Zero_ACS=2550mV`;
+      } else if (cmd === 'hold_c') {
+        mockNextStates.c = true;
+        pendingMsg = 'Đang hút Relay C (G40 - Cắt tải Cố định)...';
+        doneMsg = `OK Relay C (G40 - Cắt tải Cố định): Đã hút ${durationSec}s → Nhả an toàn | Voc_sta=18.15V, Zero_ACS=2545mV`;
+      } else if (cmd === 'safe_test_b') {
+        mockNextStates.a = true;
+        mockNextStates.b = true;
+        pendingMsg = 'Đang test an toàn Relay B (liên động Relay A + bảo vệ >4.5A)...';
+        doneMsg = 'OK Relay B (G41 + liên động A): Voc_trk=18.42V | Isc_trk=0.82A (đỉnh 0.85A) — Đã nhả an toàn!';
+      } else if (cmd === 'safe_test_d') {
+        mockNextStates.c = true;
+        mockNextStates.d = true;
+        pendingMsg = 'Đang test an toàn Relay D (liên động Relay C + bảo vệ >4.5A)...';
+        doneMsg = 'OK Relay D (G39 + liên động C): Voc_sta=18.15V | Isc_sta=0.69A (đỉnh 0.72A) — Đã nhả an toàn!';
+      } else if (cmd === 'pulse_e') {
+        mockNextStates.e = true;
+        pendingMsg = 'Đang kích thử Relay E (G42 - Đèn 12V) trong 3 giây...';
+        doneMsg = 'OK Relay E (G42 - Đèn 12V): Đã nháy thử 3s → Trả về trạng thái cũ.';
+      }
+      const activeObj = {
+        ...(mockEngineRef.current.relayTest || {}),
+        active: true,
+        cmd,
+        ok: true,
+        tsAck: ts,
+        remainSec: cmd === 'hold_a' || cmd === 'hold_c' ? durationSec : (cmd === 'pulse_e' ? 3 : 0),
+        states: mockNextStates,
+        result: pendingMsg
+      };
+      mockEngineRef.current.relayTest = activeObj;
+      setTelemetry((prev) => ({
+        ...prev,
+        system: { ...prev.system, relayTest: { ...activeObj, autoPaused: Boolean(prev.system?.autoMeasurePaused) } }
+      }));
+      relayTestMockTimerRef.current = setTimeout(() => {
+        const doneObj = {
+          ...activeObj,
+          active: false,
+          cmd: 'idle',
+          remainSec: 0,
+          states: { a: false, b: false, c: false, d: false, e: false },
+          result: doneMsg
+        };
+        mockEngineRef.current.relayTest = doneObj;
+        setTelemetry((prev) => ({
+          ...prev,
+          system: { ...prev.system, relayTest: { ...doneObj, autoPaused: Boolean(prev.system?.autoMeasurePaused) } }
+        }));
+      }, 1100);
+      return { ok: true, ts };
+    }
+    return { ok: false, ts: 0 };
+  };
+
   const handleJog = async (axis, step) => {
     if (dataSource === 'mock') {
       mockEngineRef.current.jog(axis, step);
@@ -1295,6 +1410,9 @@ export default function App() {
         onSetLampManualState={handleSetLampManualState}
         onSetLampCustomCycle={handleSetLampCustomCycle}
         onSetEsp2AutoCutoff={handleSetEsp2AutoCutoff}
+        INA226={telemetry.INA226}
+        onSetVocIscAutoPaused={handleSetVocIscAutoPaused}
+        onRelayTestCommand={handleRelayTestCommand}
         motors={telemetry.motors}
         isExperimentLocked={isExperimentLocked}
       />

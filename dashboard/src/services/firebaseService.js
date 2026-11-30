@@ -1290,6 +1290,34 @@ export class FirebaseSolarService {
         ? Number(vocIscNode.temp_sta)
         : (isStaAvailable && !isSleeping && estLiveTemps.estSta !== null ? Number(estLiveTemps.estSta.toFixed(1)) : null));
 
+    const autoMeasurePaused = vocIscCfg.auto_measure_paused !== undefined
+      ? Boolean(vocIscCfg.auto_measure_paused)
+      : Boolean(vocIscNode.auto_measure_paused);
+
+    const relayTest = {
+      autoPaused: autoMeasurePaused,
+      active: Boolean(vocIscNode.relay_test_active),
+      cmd: vocIscNode.relay_test_cmd || 'idle',
+      result: vocIscNode.relay_test_result || null,
+      ok: vocIscNode.relay_test_ok !== undefined ? Boolean(vocIscNode.relay_test_ok) : true,
+      tsAck: vocIscNode.relay_test_ts_ack ? Number(vocIscNode.relay_test_ts_ack) : 0,
+      remainSec: vocIscNode.relay_test_remain_sec !== undefined ? Number(vocIscNode.relay_test_remain_sec) : 0,
+      states: {
+        a: Boolean(vocIscNode.relay_a_on),
+        b: Boolean(vocIscNode.relay_b_on),
+        c: Boolean(vocIscNode.relay_c_on),
+        d: Boolean(vocIscNode.relay_d_on),
+        e: Boolean(vocIscNode.relay_e_on !== undefined ? vocIscNode.relay_e_on : lamp12vOn),
+      },
+      rawVocTrkMv: vocIscNode.raw_voc_trk_mv !== undefined ? Number(vocIscNode.raw_voc_trk_mv) : null,
+      rawVocStaMv: vocIscNode.raw_voc_sta_mv !== undefined ? Number(vocIscNode.raw_voc_sta_mv) : null,
+      rawIscTrkMv: vocIscNode.raw_isc_trk_mv !== undefined ? Number(vocIscNode.raw_isc_trk_mv) : null,
+      rawIscStaMv: vocIscNode.raw_isc_sta_mv !== undefined ? Number(vocIscNode.raw_isc_sta_mv) : null,
+      zeroAcsTrkMv: vocIscNode.zero_acs_trk_mv !== undefined ? Number(vocIscNode.zero_acs_trk_mv) : null,
+      zeroAcsStaMv: vocIscNode.zero_acs_sta_mv !== undefined ? Number(vocIscNode.zero_acs_sta_mv) : null,
+      esp2Firmware: vocIscNode.firmware || null,
+    };
+
     return {
       timestamp: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
       rawTimestamp: tracking.lastUpdate || staticPanel.lastUpdate || now,
@@ -1325,6 +1353,8 @@ export class FirebaseSolarService {
         lampOnMin,
         lampOffMin,
         lampAutoPhase,
+        autoMeasurePaused,
+        relayTest,
         holdRemainSec: (tracking.holdRemainSec !== undefined && tracking.holdRemainSec !== null && !isNaN(tracking.holdRemainSec))
           ? Number(tracking.holdRemainSec)
           : (rawState === 'HOLD_15M' ? (this._fallbackRemainSec || 900) : null),
@@ -1722,6 +1752,46 @@ export class FirebaseSolarService {
       }
     }
     return false;
+  }
+
+  async setVocIscAutoPaused(paused) {
+    const pausedBool = Boolean(paused);
+    const nowTs = Date.now();
+    if (this.db) {
+      try {
+        await update(ref(this.db, 'solar/config/voc_isc'), {
+          auto_measure_paused: pausedBool,
+          updated_at: nowTs
+        });
+        await update(ref(this.db, 'solar/voc_isc_node'), {
+          auto_measure_paused: pausedBool
+        }).catch(() => {});
+        return true;
+      } catch (e) {
+        console.warn('[Firebase setVocIscAutoPaused error]', e);
+        return false;
+      }
+    }
+    return false;
+  }
+
+  async sendRelayTestCommand(cmd, durationSec = 10) {
+    const dur = Math.max(3, Math.min(15, Math.round(Number(durationSec) || 10)));
+    const ts = Date.now();
+    if (this.db) {
+      try {
+        await update(ref(this.db, 'solar/config/voc_isc/relay_test'), {
+          cmd: String(cmd),
+          duration_sec: dur,
+          ts
+        });
+        return { ok: true, ts };
+      } catch (e) {
+        console.warn('[Firebase sendRelayTestCommand error]', e);
+        return { ok: false, ts: 0 };
+      }
+    }
+    return { ok: false, ts: 0 };
   }
 
   async setEstop(enabled) {

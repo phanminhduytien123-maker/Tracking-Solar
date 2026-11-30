@@ -1,5 +1,23 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { X, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, RotateCcw, Moon, Sun, RefreshCw, HelpCircle } from 'lucide-react';
+import {
+  X,
+  ArrowUp,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  RotateCcw,
+  Moon,
+  Sun,
+  RefreshCw,
+  HelpCircle,
+  ShieldCheck,
+  ShieldAlert,
+  PowerOff,
+  Lock,
+  Unlock,
+  Lightbulb,
+  Zap
+} from 'lucide-react';
 import { formatSignedNumber, formatValueOrDash, formatDecimal, computeSignedTiltFromTelemetry } from '../utils/formatters';
 
 function HelpTip({ text }) {
@@ -37,19 +55,40 @@ export default function ManualControlModal({
   onSetLampAutoDisabled,
   onSetLampManualState,
   onSetEsp2AutoCutoff,
+  INA226 = {},
+  onSetVocIscAutoPaused,
+  onRelayTestCommand,
   motors,
   isExperimentLocked = false
 }) {
   const [stepSize, setStepSize] = useState(5.0); // 1.0, 5.0, 10.0 deg
   const [jogBusy, setJogBusy] = useState(false);
   const [jogFeedback, setJogFeedback] = useState(null);
+  const [relayBusy, setRelayBusy] = useState(false);
+  const [pendingTest, setPendingTest] = useState(null);
+  const [testedA, setTestedA] = useState(false);
+  const [testedC, setTestedC] = useState(false);
   const jogTimerRef = useRef(null);
   const cooldownTimerRef = useRef(null);
+  const relayCooldownTimerRef = useRef(null);
+
+  const relayTest = system?.relayTest || {};
+  const autoMeasurePaused = Boolean(system?.autoMeasurePaused || relayTest.autoPaused);
+  const esp2Online = Boolean(system?.esp2Online);
+  const esp2Fw = relayTest.esp2Firmware || null;
+  const isOutdatedEsp2 = Boolean(esp2Online && esp2Fw && esp2Fw.localeCompare('1.2.3', undefined, { numeric: true }) < 0);
+
+  useEffect(() => {
+    if (pendingTest && relayTest.tsAck && Number(relayTest.tsAck) >= Number(pendingTest.ts) && !relayTest.active) {
+      setPendingTest(null);
+    }
+  }, [pendingTest, relayTest.tsAck, relayTest.active]);
 
   useEffect(() => {
     return () => {
       if (jogTimerRef.current) clearTimeout(jogTimerRef.current);
       if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
+      if (relayCooldownTimerRef.current) clearTimeout(relayCooldownTimerRef.current);
     };
   }, []);
 
@@ -74,6 +113,49 @@ export default function ManualControlModal({
   const isManual = mode === 'MANUAL';
   const canJog = isManual && !system?.emergencyActive;
   const isSleeping = Boolean(system?.isSleeping || system?.isTestSleep || mode === 'SLEEP' || system?.state === 'DEEP_SLEEP');
+
+  const trkIna = INA226?.tracking || {};
+  const staIna = INA226?.static || {};
+  const relayStates = relayTest.states || { a: false, b: false, c: false, d: false, e: Boolean(system?.lamp12vOn) };
+
+  const sendRelayCmd = async (cmd, durationSec = 10, label = '') => {
+    if (!onRelayTestCommand) return;
+    if (relayBusy && cmd !== 'off') return;
+
+    if (cmd === 'safe_test_b' && !testedA) {
+      const ok = window.confirm(
+        'Khuyến cáo an toàn: Bạn nên bấm [Bước 1: Test Relay A — Cắt tải 10s] trước để kiểm tra INA226 #1 có thực sự cách ly không rồi mới test ngắn mạch Relay B.\n\n(Phần cứng ESP2 vẫn có khóa liên động bật Relay A trước 250ms và ngắt quá dòng >4.5A.) Bạn vẫn muốn chạy Test Relay B ngay?'
+      );
+      if (!ok) return;
+    }
+    if (cmd === 'safe_test_d' && !testedC) {
+      const ok = window.confirm(
+        'Khuyến cáo an toàn: Bạn nên bấm [Bước 1: Test Relay C — Cắt tải 10s] trước để kiểm tra INA226 #2 có thực sự cách ly không rồi mới test ngắn mạch Relay D.\n\n(Phần cứng ESP2 vẫn có khóa liên động bật Relay C trước 250ms và ngắt quá dòng >4.5A.) Bạn vẫn muốn chạy Test Relay D ngay?'
+      );
+      if (!ok) return;
+    }
+
+    setRelayBusy(true);
+    const optimisticTs = Date.now();
+    setPendingTest({ cmd, ts: optimisticTs, label: label || cmd });
+    try {
+      const res = await onRelayTestCommand(cmd, durationSec);
+      if (!res?.ok) {
+        setPendingTest({ cmd, ts: optimisticTs, error: 'Không gửi được lệnh test Relay — kiểm tra kết nối Firebase!' });
+      } else if (res.ts) {
+        setPendingTest({ cmd, ts: res.ts, label: label || cmd });
+      }
+      if (cmd === 'hold_a') setTestedA(true);
+      if (cmd === 'hold_c') setTestedC(true);
+      if (cmd === 'off') {
+        setTimeout(() => setPendingTest(null), 1500);
+      }
+    } catch (err) {
+      setPendingTest({ cmd, ts: optimisticTs, error: `Lỗi gửi lệnh: ${err?.message || 'Không xác định'}` });
+    }
+    if (relayCooldownTimerRef.current) clearTimeout(relayCooldownTimerRef.current);
+    relayCooldownTimerRef.current = setTimeout(() => setRelayBusy(false), 900);
+  };
 
   const handleJogClick = async (axis, delta) => {
     if (!canJog || !onJog || jogBusy) return;
@@ -652,6 +734,270 @@ export default function ManualControlModal({
                 </button>
               </div>
             </div>
+          </div>
+
+          {/* 6. TEST TỪNG RELAY AN TOÀN (ESP32 #2 — BẢO VỆ INA226) */}
+          <div
+            data-testid="safe-relay-test-section"
+            className="p-3 bg-zinc-50 border border-zinc-200 rounded-sm space-y-2.5"
+          >
+            {/* Header + Trạng thái ESP2 + 5 đèn trạng thái Relay A-E */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="text-xs font-bold text-zinc-900">
+                  6. Test từng Relay an toàn (ESP32 #2 — Bảo vệ INA226)
+                </span>
+                <HelpTip text="Quy trình an toàn 2 bước: Luôn khóa đo tự động và test Relay cắt tải (A hoặc C) trước để chắc chắn INA226 đã cách ly khỏi nguồn sạc, rồi mới test xung ngắn mạch 0.2s (B hoặc D). ESP2 có khóa liên động cứng và tự ngắt khẩn cấp nếu quá 4.5A." />
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                <span
+                  className={`px-1.5 py-0.5 rounded-xs text-[10px] font-semibold border ${
+                    esp2Online
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-700 border-amber-200'
+                  }`}
+                >
+                  {esp2Online ? `ESP2 Online${esp2Fw ? ` v${esp2Fw}` : ''}` : 'ESP2 Offline'}
+                </span>
+                {[
+                  { key: 'a', label: 'A' },
+                  { key: 'b', label: 'B' },
+                  { key: 'c', label: 'C' },
+                  { key: 'd', label: 'D' },
+                  { key: 'e', label: 'E' }
+                ].map((r) => {
+                  const isOn = Boolean(relayStates[r.key]);
+                  return (
+                    <span
+                      key={r.key}
+                      data-testid={`relay-pill-${r.key}`}
+                      className={`px-1.5 py-0.5 rounded-xs text-[10px] font-mono font-bold border ${
+                        isOn
+                          ? 'bg-emerald-600 text-white border-emerald-700'
+                          : 'bg-white text-zinc-500 border-zinc-200'
+                      }`}
+                    >
+                      {r.label}:{isOn ? 'ON' : 'OFF'}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
+            {!esp2Online && !isMockData && (
+              <div className="px-2.5 py-1.5 rounded-xs bg-amber-50 border border-amber-200 text-amber-800 text-[11px] leading-snug">
+                <b>ESP32 #2 hiện đang Offline / mất nguồn:</b> Nút <b>Khóa đo tự động</b> vẫn được lưu sẵn lên Firebase để ESP2 tự khóa ngay khi bật nguồn lại. Để bấm test từng Relay trực tiếp, hãy cấp nguồn cho ESP2.
+              </div>
+            )}
+
+            {isOutdatedEsp2 && (
+              <div className="px-2.5 py-1.5 rounded-xs bg-blue-50 border border-blue-200 text-blue-800 text-[11px] leading-snug">
+                ESP2 đang chạy bản <b>v{esp2Fw}</b> — cần hoàn tất Cloud FOTA lên <b>v1.2.3</b> để kích hoạt khóa liên động & test từng Relay an toàn.
+              </div>
+            )}
+
+            {/* Hàng Khóa đo tự động (An toàn trước khi chạy thật) */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white p-2.5 rounded-sm border border-zinc-200">
+              <div className="flex items-center gap-1.5">
+                {autoMeasurePaused ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                ) : (
+                  <Unlock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                )}
+                <div>
+                  <div className="text-xs font-bold text-zinc-900">
+                    Khóa chu kỳ đo Voc/Isc tự động
+                  </div>
+                  <div className="text-[10px] text-zinc-500">
+                    {autoMeasurePaused
+                      ? 'Đang TẠM DỪNG tự nhảy A-B-C-D — An toàn kiểm tra dây & test tay'
+                      : 'Đang CHO PHÉP ESP2 tự đóng ngắt Relay A-B-C-D theo chu kỳ'}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-testid="btn-pause-auto-measure"
+                  onClick={() => onSetVocIscAutoPaused && onSetVocIscAutoPaused(true)}
+                  className={`px-2.5 py-1.5 rounded-sm text-xs font-semibold border transition-colors cursor-pointer ${
+                    autoMeasurePaused
+                      ? 'bg-amber-600 text-white border-amber-700'
+                      : 'bg-white hover:bg-zinc-50 text-zinc-700 border-zinc-300'
+                  }`}
+                >
+                  Khóa tự động
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-resume-auto-measure"
+                  onClick={() => onSetVocIscAutoPaused && onSetVocIscAutoPaused(false)}
+                  className={`px-2.5 py-1.5 rounded-sm text-xs font-semibold border transition-colors cursor-pointer ${
+                    !autoMeasurePaused
+                      ? 'bg-emerald-700 text-white border-emerald-800'
+                      : 'bg-white hover:bg-zinc-50 text-zinc-700 border-zinc-300'
+                  }`}
+                >
+                  Mở đo tự động
+                </button>
+              </div>
+            </div>
+
+            {/* 2 Nhánh độc lập: Tấm Xoay (A -> B) & Tấm Cố Định (C -> D) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {/* Nhánh 1: Tấm Xoay */}
+              <div className="bg-white border border-zinc-200 rounded-sm p-2.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-zinc-900">Nhánh 1 — Tấm Xoay</span>
+                  <span className="text-[10px] font-mono text-zinc-500">INA226 #1</span>
+                </div>
+                <div className="text-[11px] font-mono bg-zinc-50 border border-zinc-200 rounded-xs px-2 py-1 text-zinc-700 flex flex-wrap justify-between gap-1">
+                  <span>INA: {formatValueOrDash(trkIna.voltage, 2, 'V')} / {formatValueOrDash(trkIna.current, 2, 'A')}</span>
+                  <span>Voc: {formatValueOrDash(trkIna.voc, 2, 'V')}</span>
+                  <span>Isc: {formatValueOrDash(trkIna.isc, 2, 'A')}</span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-test-relay-a"
+                  disabled={relayBusy}
+                  onClick={() => sendRelayCmd('hold_a', 10, 'Relay A (Cắt tải Xoay 10s)')}
+                  className={`w-full py-1.5 px-2.5 rounded-sm text-xs font-semibold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                    relayStates.a
+                      ? 'bg-emerald-600 text-white border-emerald-700'
+                      : 'bg-white hover:bg-zinc-50 text-zinc-800 border-zinc-300'
+                  }`}
+                >
+                  <Zap className="w-3.5 h-3.5 shrink-0" />
+                  <span>Bước 1: Test Relay A — Cắt tải 10s (G38)</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-test-relay-b"
+                  disabled={relayBusy}
+                  onClick={() => sendRelayCmd('safe_test_b', 1, 'Relay B (Isc an toàn 0.2s)')}
+                  className={`w-full py-1.5 px-2.5 rounded-sm text-xs font-semibold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                    relayStates.b
+                      ? 'bg-amber-600 text-white border-amber-700'
+                      : testedA
+                        ? 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-300'
+                        : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-300'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Bước 2: Test Relay B — Isc an toàn 0.2s (G41)</span>
+                </button>
+              </div>
+
+              {/* Nhánh 2: Tấm Cố Định */}
+              <div className="bg-white border border-zinc-200 rounded-sm p-2.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-zinc-900">Nhánh 2 — Tấm Cố Định</span>
+                  <span className="text-[10px] font-mono text-zinc-500">INA226 #2</span>
+                </div>
+                <div className="text-[11px] font-mono bg-zinc-50 border border-zinc-200 rounded-xs px-2 py-1 text-zinc-700 flex flex-wrap justify-between gap-1">
+                  <span>INA: {formatValueOrDash(staIna.voltage, 2, 'V')} / {formatValueOrDash(staIna.current, 2, 'A')}</span>
+                  <span>Voc: {formatValueOrDash(staIna.voc, 2, 'V')}</span>
+                  <span>Isc: {formatValueOrDash(staIna.isc, 2, 'A')}</span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-test-relay-c"
+                  disabled={relayBusy}
+                  onClick={() => sendRelayCmd('hold_c', 10, 'Relay C (Cắt tải Cố định 10s)')}
+                  className={`w-full py-1.5 px-2.5 rounded-sm text-xs font-semibold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                    relayStates.c
+                      ? 'bg-emerald-600 text-white border-emerald-700'
+                      : 'bg-white hover:bg-zinc-50 text-zinc-800 border-zinc-300'
+                  }`}
+                >
+                  <Zap className="w-3.5 h-3.5 shrink-0" />
+                  <span>Bước 1: Test Relay C — Cắt tải 10s (G40)</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-test-relay-d"
+                  disabled={relayBusy}
+                  onClick={() => sendRelayCmd('safe_test_d', 1, 'Relay D (Isc an toàn 0.2s)')}
+                  className={`w-full py-1.5 px-2.5 rounded-sm text-xs font-semibold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                    relayStates.d
+                      ? 'bg-amber-600 text-white border-amber-700'
+                      : testedC
+                        ? 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-300'
+                        : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-300'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Bước 2: Test Relay D — Isc an toàn 0.2s (G39)</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Hàng Test Relay E (Đèn 12V) + Ngắt khẩn cấp */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="btn-test-relay-e"
+                disabled={relayBusy}
+                onClick={() => sendRelayCmd('pulse_e', 3, 'Relay E (Nháy Đèn 12V 3s)')}
+                className={`py-2 px-3 rounded-sm text-xs font-semibold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                  relayStates.e && relayTest.cmd === 'pulse_e'
+                    ? 'bg-amber-500 text-slate-950 border-amber-600'
+                    : 'bg-white hover:bg-zinc-50 text-zinc-800 border-zinc-300'
+                }`}
+              >
+                <Lightbulb className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <span>Test Relay E — Nháy Đèn 12V (3s, G42)</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="btn-relay-all-off"
+                onClick={() => sendRelayCmd('off', 1, 'NGẮT TẤT CẢ RELAY')}
+                className="py-2 px-3 rounded-sm text-xs font-bold border bg-red-600 hover:bg-red-700 text-white border-red-700 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <PowerOff className="w-3.5 h-3.5 shrink-0" />
+                <span>NGẮT TẤT CẢ RELAY NGAY</span>
+              </button>
+            </div>
+
+            {/* Hộp phản hồi chẩn đoán trực tiếp */}
+            {(pendingTest || relayTest.result) && (
+              <div
+                data-testid="relay-test-feedback"
+                className={`px-2.5 py-2 rounded-xs border text-[11px] leading-relaxed ${
+                  pendingTest?.error || relayTest.ok === false
+                    ? 'bg-red-50 text-red-800 border-red-300 font-semibold'
+                    : pendingTest || relayTest.active
+                      ? 'bg-blue-50 text-blue-800 border-blue-200 font-medium'
+                      : 'bg-emerald-50 text-emerald-800 border-emerald-200 font-medium'
+                }`}
+              >
+                <div className="flex items-start gap-1.5">
+                  {pendingTest?.error || relayTest.ok === false ? (
+                    <ShieldAlert className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  )}
+                  <div className="flex-1 min-w-0">
+                    {pendingTest?.error
+                      ? pendingTest.error
+                      : pendingTest && !relayTest.active
+                        ? `Đang gửi lệnh [${pendingTest.label}] xuống ESP2 (phản hồi trong ~1–3 giây)...`
+                        : (
+                          <>
+                            <span>{relayTest.result}</span>
+                            {relayTest.active && relayTest.remainSec > 0 && (
+                              <span className="ml-1.5 font-mono font-bold">
+                                ({relayTest.remainSec}s)
+                              </span>
+                            )}
+                          </>
+                        )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
         </div>

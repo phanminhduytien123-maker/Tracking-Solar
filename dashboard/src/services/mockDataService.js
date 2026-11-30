@@ -177,6 +177,24 @@ export class MockTelemetryEngine {
     this.energyTrackingWh = 0.0;
     this.energyStaticWh = 0.0;
     this.crossCalibrationK = 1.018; // Hệ số hiệu chuẩn chéo k
+    this.autoMeasurePaused = false;
+    this.relayTest = {
+      autoPaused: false,
+      active: false,
+      cmd: 'idle',
+      result: 'Sẵn sàng kiểm tra từng Relay an toàn (Mock).',
+      ok: true,
+      tsAck: 0,
+      remainSec: 0,
+      states: { a: false, b: false, c: false, d: false, e: false },
+      rawVocTrkMv: 1540,
+      rawVocStaMv: 1510,
+      rawIscTrkMv: 2550,
+      rawIscStaMv: 2545,
+      zeroAcsTrkMv: 2550,
+      zeroAcsStaMv: 2545,
+      esp2Firmware: '1.2.3',
+    };
 
     this.lastTickTime = Date.now();
   }
@@ -405,6 +423,14 @@ export class MockTelemetryEngine {
       system: {
         online: true,
         isMock: true,
+        source: 'mock',
+        esp1Online: true,
+        esp2Online: true,
+        esp2PowerOn: true,
+        esp2AutoCutoff: true,
+        esp2RelayState: 'ON',
+        autoMeasurePaused: this.autoMeasurePaused,
+        relayTest: { ...this.relayTest, autoPaused: this.autoMeasurePaused },
         mode: this.mode,
         state: isSleeping ? 'DEEP_SLEEP' : (this.mode === 'PARK' ? 'PARK' : (totalError > 1.0 ? 'MOVE' : 'TRACKING')),
         wakeAt: '03:00',

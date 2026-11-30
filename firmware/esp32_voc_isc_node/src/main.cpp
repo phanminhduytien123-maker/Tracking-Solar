@@ -31,7 +31,7 @@
 
 #include "config.h"
 
-#define VOC_ISC_FIRMWARE_VERSION "1.2.2"
+#define VOC_ISC_FIRMWARE_VERSION "1.2.3"
 
 // -------------------------------------------------------------------------
 // 1. ĐỊNH NGHĨA CHÂN PHẦN CỨNG (PINOUT ESP32-S3 #2)
@@ -167,33 +167,122 @@ bool relaysCurrentlyActive = false;
 // -------------------------------------------------------------------------
 // 4. HÀM ĐIỀU KHIỂN RELAY A-B-C-D & RELAY E (ĐÈN 12V) AN TOÀN
 // -------------------------------------------------------------------------
+#define RELAY_TEST_MAX_HOLD_MS   15000UL
+#define RELAY_TEST_SHORT_MS      200UL
+#define RELAY_TEST_OVERCURRENT_A 4.50f
+#define RELAY_TEST_LAMP_PULSE_MS 3000UL
+
 bool isCutLoadActive = false;
+bool relayAOn = false;
+bool relayBOn = false;
+bool relayCOn = false;
+bool relayDOn = false;
+bool autoMeasurePaused = false;
+
+enum RelayTestState {
+  RTEST_IDLE = 0,
+  RTEST_HOLD_A,
+  RTEST_HOLD_C,
+  RTEST_SAFE_B_WAIT_A,
+  RTEST_SAFE_B_PULSE,
+  RTEST_SAFE_B_ARC,
+  RTEST_SAFE_D_WAIT_C,
+  RTEST_SAFE_D_PULSE,
+  RTEST_SAFE_D_ARC,
+  RTEST_PULSE_E
+};
+
+RelayTestState relayTestState = RTEST_IDLE;
+unsigned long relayTestStartMs = 0;
+unsigned long relayTestPhaseStartMs = 0;
+unsigned long relayTestDurationMs = 10000UL;
+unsigned long lastRelayTestPushMs = 0;
+unsigned long lastFastRelayPollMs = 0;
+uint64_t lastRelayTestTs = 0;
+String relayTestActiveCmd = "idle";
+String relayTestResult = "Sẵn sàng kiểm tra từng Relay an toàn.";
+bool relayTestOk = true;
+bool relayTestPulseEActive = false;
+bool savedLampStateBeforePulse = false;
+float rtestPeakIscA = 0.0f;
+float rtestLastIscA = 0.0f;
+float rtestZeroMv = 2500.0f;
+float rtestVocV = 0.0f;
+
+float readAdcMilliVoltsFiltered(uint8_t pin);
+void pushRelayTestStatusToFirebase();
 
 void setLamp12vRelay(bool on) {
   lamp12vState = on;
   digitalWrite(PIN_RELAY_E_LAMP12V, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);
 }
 
+void setRelayB(bool on) {
+  if (on && !relayAOn) {
+    Serial.println(">> [INTERLOCK BLOCK] Tu choi bat Relay B vi Relay A (Cat tai Xoay) chua bat!");
+    return;
+  }
+  digitalWrite(PIN_RELAY_B_ISC, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);
+  relayBOn = on;
+}
+
+void setRelayD(bool on) {
+  if (on && !relayCOn) {
+    Serial.println(">> [INTERLOCK BLOCK] Tu choi bat Relay D vi Relay C (Cat tai Co dinh) chua bat!");
+    return;
+  }
+  digitalWrite(PIN_RELAY_D_ISC, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);
+  relayDOn = on;
+}
+
+void setRelayA(bool on) {
+  if (!on && relayBOn) {
+    setRelayB(false);
+  }
+  digitalWrite(PIN_RELAY_A_CUT, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);
+  relayAOn = on;
+  isCutLoadActive = (relayAOn && relayCOn);
+}
+
+void setRelayC(bool on) {
+  if (!on && relayDOn) {
+    setRelayD(false);
+  }
+  digitalWrite(PIN_RELAY_C_CUT, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);
+  relayCOn = on;
+  isCutLoadActive = (relayAOn && relayCOn);
+}
+
 void forceAllRelaysOff() {
   // Luôn ngắt Relay ngắn mạch B+D trước
   digitalWrite(PIN_RELAY_B_ISC, RELAY_OFF_LEVEL);
   digitalWrite(PIN_RELAY_D_ISC, RELAY_OFF_LEVEL);
+  relayBOn = false;
+  relayDOn = false;
   // Ngắt Relay cắt tải A+C
   digitalWrite(PIN_RELAY_A_CUT, RELAY_OFF_LEVEL);
   digitalWrite(PIN_RELAY_C_CUT, RELAY_OFF_LEVEL);
+  relayAOn = false;
+  relayCOn = false;
   isCutLoadActive = false;
   relaysCurrentlyActive = false;
   measState = MEAS_IDLE;
+  if (relayTestPulseEActive) {
+    setLamp12vRelay(savedLampStateBeforePulse);
+    relayTestPulseEActive = false;
+  }
+  relayTestState = RTEST_IDLE;
+  relayTestActiveCmd = "idle";
 }
 
 void setRelayCutLoad(bool on) {
   if (!on) {
     // Trước khi đóng lại tải sạc (tắt A+C), bắt buộc B+D phải đang TẮT
-    digitalWrite(PIN_RELAY_B_ISC, RELAY_OFF_LEVEL);
-    digitalWrite(PIN_RELAY_D_ISC, RELAY_OFF_LEVEL);
+    setRelayB(false);
+    setRelayD(false);
   }
-  digitalWrite(PIN_RELAY_A_CUT, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);
-  digitalWrite(PIN_RELAY_C_CUT, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);
+  setRelayA(on);
+  setRelayC(on);
   isCutLoadActive = on;
   if (on && !relaysCurrentlyActive) {
     relaysCurrentlyActive = true;
@@ -205,12 +294,56 @@ void setRelayCutLoad(bool on) {
 
 void setRelayShortCircuit(bool on) {
   // KHÓA LIÊN ĐỘNG MỀM: Tuyệt đối không cho phép bật Relay B+D nếu Relay A+C chưa cắt tải!
-  if (on && !isCutLoadActive) {
+  if (on && (!isCutLoadActive || !relayAOn || !relayCOn)) {
     Serial.println(">> [INTERLOCK BLOCK] Tu choi bat Relay B+D vi Relay A+C chua ngat tai!");
     return;
   }
-  digitalWrite(PIN_RELAY_B_ISC, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);
-  digitalWrite(PIN_RELAY_D_ISC, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);
+  setRelayB(on);
+  setRelayD(on);
+}
+
+float readInstantAcsCurrentA(uint8_t pin, float zeroMv, float &outSensorMv) {
+  uint32_t sum = 0;
+  for (int i = 0; i < 8; i++) {
+    sum += (uint32_t)analogReadMilliVolts(pin);
+  }
+  float avgMv = (float)sum / 8.0f;
+  outSensorMv = avgMv * calAcsDividerGain;
+  return fabs(outSensorMv - zeroMv) / calAcsSensMvPerA;
+}
+
+void triggerOvercurrentSafetyTrip(const char *branchLabel, float peakA, float sensorMv) {
+  // Ngắt ngay lập tức B & D trước, chờ dập hồ quang 50ms rồi nhả A & C
+  digitalWrite(PIN_RELAY_B_ISC, RELAY_OFF_LEVEL);
+  digitalWrite(PIN_RELAY_D_ISC, RELAY_OFF_LEVEL);
+  relayBOn = false;
+  relayDOn = false;
+  delay(50);
+  digitalWrite(PIN_RELAY_A_CUT, RELAY_OFF_LEVEL);
+  digitalWrite(PIN_RELAY_C_CUT, RELAY_OFF_LEVEL);
+  relayAOn = false;
+  relayCOn = false;
+  isCutLoadActive = false;
+  relaysCurrentlyActive = false;
+  measState = MEAS_IDLE;
+  relayTestState = RTEST_IDLE;
+  relayTestActiveCmd = "idle";
+
+  autoMeasurePaused = true;
+  prefs.putBool("auto_pause", true);
+
+  relayTestOk = false;
+  char msgBuf[220];
+  snprintf(msgBuf, sizeof(msgBuf),
+           "NGẮT KHẨN CẤP! Quá dòng %s (%.2fA, ADC=%.0fmV > 4.5A) — Nghi ngờ Relay cắt tải chưa nhả NC hoặc chập ngược ắc quy! Đã tự khóa đo tự động.",
+           branchLabel, peakA, sensorMv);
+  relayTestResult = String(msgBuf);
+  Serial.printf(">> [OVERCURRENT TRIP] %s\n", msgBuf);
+
+  if (WiFi.status() == WL_CONNECTED && Firebase.ready()) {
+    Firebase.RTDB.setBool(&fbdo, "/solar/config/voc_isc/auto_measure_paused", true);
+    pushRelayTestStatusToFirebase();
+  }
 }
 
 // -------------------------------------------------------------------------
@@ -324,6 +457,8 @@ bool isSystemCurrentlySleeping() {
 // - Nếu TẮT "Vô hiệu hóa tự động đèn" (lampAutoDisabled == false -> về Tự động):
 //   + Chu kỳ luân phiên 2 trạng thái: BẬT trong lampOnSec giây -> TẮT trong lampOffSec giây -> Lặp lại liên tục!
 void updateNightLamp12vCycle() {
+  if (relayTestPulseEActive) return;
+
   if (lampCliOverride == 1) {
     if (!lamp12vState) setLamp12vRelay(true);
     return;
@@ -393,6 +528,8 @@ void updateNightLamp12vCycle() {
 // Kiểm tra điều kiện cho phép nhảy 4 Relay đo Voc/Isc (A, B, C, D):
 // Chỉ nhảy khi KHÔNG trong giờ ngủ!
 bool isRelayAllowedToClick() {
+  if (relayTestState != RTEST_IDLE || relayTestPulseEActive) return false;
+  if (autoMeasurePaused && !forceSingleTest) return false;
   if (forceSingleTest) return true;
 
   // Quy tắc 1: Trong giờ ngủ -> TUYỆT ĐỐI KHÔNG nhảy Relay A-B-C-D
@@ -411,6 +548,79 @@ bool isRelayAllowedToClick() {
 // -------------------------------------------------------------------------
 // 7. ĐỒNG BỘ TRẠNG THÁI NGỦ & CHU KỲ RELAY TỪ FIREBASE VÀ ĐẨY KẾT QUẢ ĐO
 // -------------------------------------------------------------------------
+void startRelayTestCommand(const String &cmd, uint32_t durationSec, uint64_t ts);
+
+void parseVocIscRelayTestFromJson(FirebaseJson &json) {
+  FirebaseJsonData d;
+
+  json.get(d, "auto_measure_paused");
+  if (d.success) {
+    bool newPaused = d.boolValue;
+    if (newPaused != autoMeasurePaused) {
+      autoMeasurePaused = newPaused;
+      prefs.putBool("auto_pause", autoMeasurePaused);
+      Serial.printf(">> [SAFETY LOCK] Do tu dong Voc/Isc: %s\n",
+                    autoMeasurePaused ? "DA KHOA (TAM DUNG)" : "CHO PHEP CHAY");
+      if (autoMeasurePaused && measState != MEAS_IDLE) {
+        forceAllRelaysOff();
+      }
+      if (autoMeasurePaused && relayTestState == RTEST_IDLE) {
+        relayTestOk = true;
+        relayTestResult = "Đã khóa đo tự động Voc/Isc. An toàn để test từng Relay.";
+      }
+      pushRelayTestStatusToFirebase();
+    }
+  }
+
+  String testCmd = "";
+  json.get(d, "relay_test/cmd");
+  if (d.success) {
+    testCmd = d.stringValue;
+    testCmd.trim();
+  }
+
+  uint32_t testDur = 10;
+  json.get(d, "relay_test/duration_sec");
+  if (d.success && d.intValue >= 1 && d.intValue <= 30) {
+    testDur = (uint32_t)d.intValue;
+  }
+
+  uint64_t testTs = 0;
+  json.get(d, "relay_test/ts");
+  if (d.success) {
+    testTs = (uint64_t)d.doubleValue;
+  }
+
+  if (testTs > 0 && testTs != lastRelayTestTs && testCmd.length() > 0) {
+    startRelayTestCommand(testCmd, testDur, testTs);
+  }
+}
+
+void pollRelayTestFast() {
+  if (otaInProgress || measState != MEAS_IDLE) return;
+  if (WiFi.status() != WL_CONNECTED || !Firebase.ready()) return;
+
+  // Khong poll mang trong luc dang thuc hien xung ngan mach 200ms de dam bao bao ve qua dong ~5ms
+  if (relayTestState == RTEST_SAFE_B_WAIT_A || relayTestState == RTEST_SAFE_B_PULSE || relayTestState == RTEST_SAFE_B_ARC ||
+      relayTestState == RTEST_SAFE_D_WAIT_C || relayTestState == RTEST_SAFE_D_PULSE || relayTestState == RTEST_SAFE_D_ARC) {
+    return;
+  }
+
+  unsigned long pollIntervalMs = (relayTestState == RTEST_HOLD_A || relayTestState == RTEST_HOLD_C || relayTestState == RTEST_PULSE_E)
+                                   ? 1000UL
+                                   : 3000UL;
+  unsigned long now = millis();
+  if (lastFastRelayPollMs > 0 && (now - lastFastRelayPollMs < pollIntervalMs)) {
+    return;
+  }
+  lastFastRelayPollMs = now;
+
+  if (Firebase.RTDB.getJSON(&fbPoll, "/solar/config/voc_isc")) {
+    FirebaseJson &json = fbPoll.jsonObject();
+    parseVocIscRelayTestFromJson(json);
+  }
+}
+
 void pollSystemStateAndConfig() {
   if (WiFi.status() != WL_CONNECTED || !Firebase.ready()) return;
 
@@ -587,6 +797,9 @@ void pollSystemStateAndConfig() {
     } else if (timingChanged) {
       pushVocIscToFirebase();
     }
+
+    // 5. Đồng bộ khóa đo tự động & lệnh test từng Relay an toàn
+    parseVocIscRelayTestFromJson(json);
   }
 }
 
@@ -677,6 +890,18 @@ void pushVocIscToFirebase(bool writeHistory) {
   nodeJson.set("lamp_on_min", (int)(lampOnSec / 60));
   nodeJson.set("lamp_off_min", (int)(lampOffSec / 60));
   nodeJson.set("lamp_auto_phase", lampAutoPhase ? "ON" : "OFF");
+  nodeJson.set("auto_measure_paused", autoMeasurePaused);
+  nodeJson.set("relay_test_active", relayTestState != RTEST_IDLE);
+  nodeJson.set("relay_test_cmd", relayTestActiveCmd);
+  nodeJson.set("relay_test_result", relayTestResult);
+  nodeJson.set("relay_test_ok", relayTestOk);
+  nodeJson.set("relay_test_ts_ack", (double)lastRelayTestTs);
+  nodeJson.set("relay_test_remain_sec", 0);
+  nodeJson.set("relay_a_on", relayAOn);
+  nodeJson.set("relay_b_on", relayBOn);
+  nodeJson.set("relay_c_on", relayCOn);
+  nodeJson.set("relay_d_on", relayDOn);
+  nodeJson.set("relay_e_on", lamp12vState);
   nodeJson.set("cycles_count", (int)totalMeasureCycles);
   nodeJson.set("online", true);
   nodeJson.set("ip", WiFi.localIP().toString());
@@ -754,6 +979,17 @@ void pushHeartbeatToFirebase() {
     hbJson.set("bat_pct", liveBatPct);
   }
   hbJson.set("raw_bat_mv", rawBatMv);
+  hbJson.set("auto_measure_paused", autoMeasurePaused);
+  hbJson.set("relay_test_active", relayTestState != RTEST_IDLE);
+  hbJson.set("relay_test_cmd", relayTestActiveCmd);
+  hbJson.set("relay_test_result", relayTestResult);
+  hbJson.set("relay_test_ok", relayTestOk);
+  hbJson.set("relay_test_ts_ack", (double)lastRelayTestTs);
+  hbJson.set("relay_a_on", relayAOn);
+  hbJson.set("relay_b_on", relayBOn);
+  hbJson.set("relay_c_on", relayCOn);
+  hbJson.set("relay_d_on", relayDOn);
+  hbJson.set("relay_e_on", lamp12vState);
   hbJson.set("firmware", VOC_ISC_FIRMWARE_VERSION);
   hbJson.set("fota_ready", true);
   hbJson.set("ota_node", "/solar/ota_esp2");
@@ -763,6 +999,48 @@ void pushHeartbeatToFirebase() {
   hbJson.set("ip", WiFi.localIP().toString());
   hbJson.set("updated_at/.sv", "timestamp");
   Firebase.RTDB.updateNode(&fbdo, "/solar/voc_isc_node", &hbJson);
+}
+
+void pushRelayTestStatusToFirebase() {
+  if (WiFi.status() != WL_CONNECTED || !Firebase.ready()) return;
+
+  int remainSec = 0;
+  if (relayTestState == RTEST_HOLD_A || relayTestState == RTEST_HOLD_C || relayTestState == RTEST_PULSE_E) {
+    unsigned long elapsed = millis() - relayTestStartMs;
+    if (elapsed < relayTestDurationMs) {
+      remainSec = (int)((relayTestDurationMs - elapsed + 999UL) / 1000UL);
+    }
+  }
+
+  FirebaseJson rtJson;
+  rtJson.set("online", true);
+  rtJson.set("firmware", VOC_ISC_FIRMWARE_VERSION);
+  rtJson.set("auto_measure_paused", autoMeasurePaused);
+  rtJson.set("relay_test_active", relayTestState != RTEST_IDLE);
+  rtJson.set("relay_test_cmd", relayTestActiveCmd);
+  rtJson.set("relay_test_result", relayTestResult);
+  rtJson.set("relay_test_ok", relayTestOk);
+  rtJson.set("relay_test_ts_ack", (double)lastRelayTestTs);
+  rtJson.set("relay_test_remain_sec", remainSec);
+  rtJson.set("relay_a_on", relayAOn);
+  rtJson.set("relay_b_on", relayBOn);
+  rtJson.set("relay_c_on", relayCOn);
+  rtJson.set("relay_d_on", relayDOn);
+  rtJson.set("relay_e_on", lamp12vState);
+  rtJson.set("voc_trk", liveVocTrk);
+  rtJson.set("isc_trk", liveIscTrk);
+  rtJson.set("voc_sta", liveVocSta);
+  rtJson.set("isc_sta", liveIscSta);
+  rtJson.set("raw_voc_trk_mv", rawVocTrkMv);
+  rtJson.set("raw_voc_sta_mv", rawVocStaMv);
+  rtJson.set("raw_isc_trk_mv", rawIscTrkMv);
+  rtJson.set("raw_isc_sta_mv", rawIscStaMv);
+  rtJson.set("zero_acs_trk_mv", zeroAcsMvTrk);
+  rtJson.set("zero_acs_sta_mv", zeroAcsMvSta);
+  rtJson.set("updated_at/.sv", "timestamp");
+  Firebase.RTDB.updateNode(&fbdo, "/solar/voc_isc_node", &rtJson);
+  lastRelayTestPushMs = millis();
+  lastHeartbeatMs = millis();
 }
 
 // -------------------------------------------------------------------------
@@ -1192,7 +1470,8 @@ void executeCloudFOTA(const String &fotaUrl, const String &targetVersion) {
 }
 
 void checkEsp2CloudFotaTrigger() {
-  if (otaInProgress || measState != MEAS_IDLE || relaysCurrentlyActive) return;
+  if (otaInProgress || measState != MEAS_IDLE || relaysCurrentlyActive ||
+      relayTestState != RTEST_IDLE || relayTestPulseEActive) return;
   if (WiFi.status() != WL_CONNECTED || !Firebase.ready()) return;
 
   if (Firebase.RTDB.getJSON(&fbPoll, "/solar/ota_esp2")) {
@@ -1294,6 +1573,20 @@ void runMeasurementStateMachine() {
     }
 
     case MEAS_PHASE2_WAIT_ISC_SETTLE: {
+      // Bảo vệ quá dòng tức thời mỗi vòng lặp (~5ms) khi đang đóng ngắn mạch B+D
+      float instMvTrk = 0.0f;
+      float instMvSta = 0.0f;
+      float instITrk = readInstantAcsCurrentA(PIN_ADC_ISC_TRK, zeroAcsMvTrk, instMvTrk);
+      float instISta = readInstantAcsCurrentA(PIN_ADC_ISC_STA, zeroAcsMvSta, instMvSta);
+      if (instITrk > RELAY_TEST_OVERCURRENT_A || instMvTrk > 4250.0f || instMvTrk < 750.0f) {
+        triggerOvercurrentSafetyTrip("Tấm Xoay (Tự động)", instITrk, instMvTrk);
+        return;
+      }
+      if (instISta > RELAY_TEST_OVERCURRENT_A || instMvSta > 4250.0f || instMvSta < 750.0f) {
+        triggerOvercurrentSafetyTrip("Tấm Cố Định (Tự động)", instISta, instMvSta);
+        return;
+      }
+
       // Đợi 200ms cho dòng ngắn mạch ổn định rồi đọc ACS712
       if (now - measStateStartMs >= 200) {
         float mvIscAdcTrk = readAdcMilliVoltsFiltered(PIN_ADC_ISC_TRK);
@@ -1341,6 +1634,361 @@ void runMeasurementStateMachine() {
       }
       break;
     }
+  }
+}
+
+// -------------------------------------------------------------------------
+// 8A. MÁY TRẠNG THÁI TEST TỪNG RELAY AN TOÀN (KHÓA LIÊN ĐỘNG + BẢO VỆ QUÁ DÒNG)
+// -------------------------------------------------------------------------
+void startRelayTestCommand(const String &cmd, uint32_t durationSec, uint64_t ts) {
+  if (ts == 0 || ts == lastRelayTestTs || cmd.length() == 0) return;
+
+  lastRelayTestTs = ts;
+  prefs.putULong64("rtest_ts", lastRelayTestTs);
+
+  // Luôn ngắt toàn bộ Relay trước khi bắt đầu lệnh test mới
+  forceAllRelaysOff();
+
+  uint32_t durSec = durationSec;
+  if (durSec < 3) durSec = 3;
+  if (durSec > 15) durSec = 15;
+  relayTestDurationMs = durSec * 1000UL;
+  if (relayTestDurationMs > RELAY_TEST_MAX_HOLD_MS) {
+    relayTestDurationMs = RELAY_TEST_MAX_HOLD_MS;
+  }
+
+  unsigned long now = millis();
+  if (cmd.equalsIgnoreCase("off")) {
+    relayTestOk = true;
+    relayTestResult = "Đã ngắt an toàn tất cả Relay A-B-C-D.";
+    Serial.println(">> [RELAY TEST] Nhan lenh OFF -> Da ngat an toan tat ca Relay!");
+    pushRelayTestStatusToFirebase();
+  } else if (cmd.equalsIgnoreCase("hold_a")) {
+    setRelayA(true);
+    relayTestState = RTEST_HOLD_A;
+    relayTestActiveCmd = "hold_a";
+    relayTestStartMs = now;
+    relayTestPhaseStartMs = now;
+    rtestVocV = 0.0f;
+    rtestZeroMv = 0.0f;
+    relayTestOk = true;
+    relayTestResult = "Đang hút Relay A (G38 - Cắt tải Xoay)... Hãy kiểm tra INA226 #1 sụt tải / nghe tiếng tạch.";
+    Serial.printf(">> [RELAY TEST] Bat Relay A (G38) trong %lu s...\n", (unsigned long)(relayTestDurationMs / 1000UL));
+    pushRelayTestStatusToFirebase();
+  } else if (cmd.equalsIgnoreCase("hold_c")) {
+    setRelayC(true);
+    relayTestState = RTEST_HOLD_C;
+    relayTestActiveCmd = "hold_c";
+    relayTestStartMs = now;
+    relayTestPhaseStartMs = now;
+    rtestVocV = 0.0f;
+    rtestZeroMv = 0.0f;
+    relayTestOk = true;
+    relayTestResult = "Đang hút Relay C (G40 - Cắt tải Cố định)... Hãy kiểm tra INA226 #2 sụt tải / nghe tiếng tạch.";
+    Serial.printf(">> [RELAY TEST] Bat Relay C (G40) trong %lu s...\n", (unsigned long)(relayTestDurationMs / 1000UL));
+    pushRelayTestStatusToFirebase();
+  } else if (cmd.equalsIgnoreCase("safe_test_b")) {
+    // Luon bat Relay A truoc roi moi dong xung ngan mach Relay B
+    setRelayA(true);
+    relayTestState = RTEST_SAFE_B_WAIT_A;
+    relayTestActiveCmd = "safe_test_b";
+    relayTestStartMs = now;
+    relayTestPhaseStartMs = now;
+    rtestPeakIscA = 0.0f;
+    rtestLastIscA = 0.0f;
+    relayTestOk = true;
+    relayTestResult = "Đang test an toàn Relay B (liên động Relay A + bảo vệ quá dòng >4.5A)...";
+    Serial.println(">> [RELAY TEST] Khoi dong SAFE TEST RELAY B (Cat tai A truoc 250ms)...");
+  } else if (cmd.equalsIgnoreCase("safe_test_d")) {
+    // Luon bat Relay C truoc roi moi dong xung ngan mach Relay D
+    setRelayC(true);
+    relayTestState = RTEST_SAFE_D_WAIT_C;
+    relayTestActiveCmd = "safe_test_d";
+    relayTestStartMs = now;
+    relayTestPhaseStartMs = now;
+    rtestPeakIscA = 0.0f;
+    rtestLastIscA = 0.0f;
+    relayTestOk = true;
+    relayTestResult = "Đang test an toàn Relay D (liên động Relay C + bảo vệ quá dòng >4.5A)...";
+    Serial.println(">> [RELAY TEST] Khoi dong SAFE TEST RELAY D (Cat tai C truoc 250ms)...");
+  } else if (cmd.equalsIgnoreCase("pulse_e")) {
+    savedLampStateBeforePulse = lamp12vState;
+    relayTestPulseEActive = true;
+    setLamp12vRelay(true);
+    relayTestState = RTEST_PULSE_E;
+    relayTestActiveCmd = "pulse_e";
+    relayTestStartMs = now;
+    relayTestPhaseStartMs = now;
+    relayTestDurationMs = RELAY_TEST_LAMP_PULSE_MS;
+    relayTestOk = true;
+    relayTestResult = "Đang kích thử Relay E (G42 - Đèn 12V) trong 3 giây...";
+    Serial.println(">> [RELAY TEST] Nhay thu Relay E (G42 - Den 12V) trong 3s...");
+    pushRelayTestStatusToFirebase();
+  } else {
+    relayTestOk = false;
+    relayTestResult = "Lệnh test Relay không hợp lệ: " + cmd;
+    pushRelayTestStatusToFirebase();
+  }
+}
+
+void runRelayTestStateMachine() {
+  if (relayTestState == RTEST_IDLE) return;
+
+  unsigned long now = millis();
+  char msgBuf[220];
+
+  // Watchdog cung chong ket bat ky che do test nao qua 16s
+  if ((relayTestState != RTEST_HOLD_A && relayTestState != RTEST_HOLD_C && (now - relayTestStartMs > 5000UL)) ||
+      (now - relayTestStartMs > RELAY_TEST_MAX_HOLD_MS + 1000UL)) {
+    forceAllRelaysOff();
+    relayTestOk = false;
+    relayTestResult = "An toàn: Đã tự nhả Relay do vượt thời gian giữ tối đa.";
+    pushRelayTestStatusToFirebase();
+    return;
+  }
+
+  switch (relayTestState) {
+    case RTEST_HOLD_A: {
+      if (now - relayTestPhaseStartMs >= 250UL && (lastRelayTestPushMs == 0 || (now - lastRelayTestPushMs >= 2000UL))) {
+        float mvVoc = readAdcMilliVoltsFiltered(PIN_ADC_VOC_TRK);
+        rawVocTrkMv = mvVoc;
+        float vTrk = (mvVoc / 1000.0f) * calVocScaleTrk;
+        if (vTrk < 0.3f) vTrk = 0.0f;
+        liveVocTrk = vTrk;
+        rtestVocV = vTrk;
+
+        float mvZero = readAdcMilliVoltsFiltered(PIN_ADC_ISC_TRK) * calAcsDividerGain;
+        rtestZeroMv = mvZero;
+        if (mvZero > 1800.0f && mvZero < 3200.0f) {
+          zeroAcsMvTrk = 0.8f * zeroAcsMvTrk + 0.2f * mvZero;
+        }
+        pushRelayTestStatusToFirebase();
+      }
+      if (now - relayTestStartMs >= relayTestDurationMs) {
+        float mvVoc = readAdcMilliVoltsFiltered(PIN_ADC_VOC_TRK);
+        rawVocTrkMv = mvVoc;
+        float vTrk = (mvVoc / 1000.0f) * calVocScaleTrk;
+        if (vTrk < 0.3f) vTrk = 0.0f;
+        liveVocTrk = vTrk;
+        float mvZero = readAdcMilliVoltsFiltered(PIN_ADC_ISC_TRK) * calAcsDividerGain;
+
+        setRelayA(false);
+        relayTestState = RTEST_IDLE;
+        relayTestActiveCmd = "idle";
+        relayTestOk = true;
+        snprintf(msgBuf, sizeof(msgBuf),
+                 "OK Relay A (G38 - Cắt tải Xoay): Đã hút %lus → Nhả an toàn | Voc_trk=%.2fV, Zero_ACS=%.0fmV",
+                 (unsigned long)(relayTestDurationMs / 1000UL), vTrk, mvZero);
+        relayTestResult = String(msgBuf);
+        Serial.printf(">> [RELAY TEST DONE] %s\n", msgBuf);
+        pushRelayTestStatusToFirebase();
+      }
+      break;
+    }
+
+    case RTEST_HOLD_C: {
+      if (now - relayTestPhaseStartMs >= 250UL && (lastRelayTestPushMs == 0 || (now - lastRelayTestPushMs >= 2000UL))) {
+        float mvVoc = readAdcMilliVoltsFiltered(PIN_ADC_VOC_STA);
+        rawVocStaMv = mvVoc;
+        float vSta = (mvVoc / 1000.0f) * calVocScaleSta;
+        if (vSta < 0.3f) vSta = 0.0f;
+        liveVocSta = vSta;
+        rtestVocV = vSta;
+
+        float mvZero = readAdcMilliVoltsFiltered(PIN_ADC_ISC_STA) * calAcsDividerGain;
+        rtestZeroMv = mvZero;
+        if (mvZero > 1800.0f && mvZero < 3200.0f) {
+          zeroAcsMvSta = 0.8f * zeroAcsMvSta + 0.2f * mvZero;
+        }
+        pushRelayTestStatusToFirebase();
+      }
+      if (now - relayTestStartMs >= relayTestDurationMs) {
+        float mvVoc = readAdcMilliVoltsFiltered(PIN_ADC_VOC_STA);
+        rawVocStaMv = mvVoc;
+        float vSta = (mvVoc / 1000.0f) * calVocScaleSta;
+        if (vSta < 0.3f) vSta = 0.0f;
+        liveVocSta = vSta;
+        float mvZero = readAdcMilliVoltsFiltered(PIN_ADC_ISC_STA) * calAcsDividerGain;
+
+        setRelayC(false);
+        relayTestState = RTEST_IDLE;
+        relayTestActiveCmd = "idle";
+        relayTestOk = true;
+        snprintf(msgBuf, sizeof(msgBuf),
+                 "OK Relay C (G40 - Cắt tải Cố định): Đã hút %lus → Nhả an toàn | Voc_sta=%.2fV, Zero_ACS=%.0fmV",
+                 (unsigned long)(relayTestDurationMs / 1000UL), vSta, mvZero);
+        relayTestResult = String(msgBuf);
+        Serial.printf(">> [RELAY TEST DONE] %s\n", msgBuf);
+        pushRelayTestStatusToFirebase();
+      }
+      break;
+    }
+
+    case RTEST_SAFE_B_WAIT_A: {
+      if (now - relayTestPhaseStartMs >= 250UL) {
+        float mvVoc = readAdcMilliVoltsFiltered(PIN_ADC_VOC_TRK);
+        rawVocTrkMv = mvVoc;
+        rtestVocV = (mvVoc / 1000.0f) * calVocScaleTrk;
+        if (rtestVocV < 0.3f) rtestVocV = 0.0f;
+        liveVocTrk = rtestVocV;
+
+        rtestZeroMv = readAdcMilliVoltsFiltered(PIN_ADC_ISC_TRK) * calAcsDividerGain;
+        if (rtestZeroMv < 1500.0f || rtestZeroMv > 3500.0f) {
+          setRelayA(false);
+          relayTestState = RTEST_IDLE;
+          relayTestActiveCmd = "idle";
+          relayTestOk = false;
+          snprintf(msgBuf, sizeof(msgBuf),
+                   "HỦY TEST RELAY B! ACS712 #2 lệch điểm 0 (%.0fmV ngoài 1500..3500mV) — Kiểm tra lại cầu chia áp 10k/20k!",
+                   rtestZeroMv);
+          relayTestResult = String(msgBuf);
+          Serial.printf(">> [RELAY TEST ABORT] %s\n", msgBuf);
+          pushRelayTestStatusToFirebase();
+          return;
+        }
+        zeroAcsMvTrk = rtestZeroMv;
+        setRelayB(true);
+        relayTestPhaseStartMs = millis();
+        relayTestState = RTEST_SAFE_B_PULSE;
+      }
+      break;
+    }
+
+    case RTEST_SAFE_B_PULSE: {
+      float sensorMv = 0.0f;
+      float instI = readInstantAcsCurrentA(PIN_ADC_ISC_TRK, rtestZeroMv, sensorMv);
+      if (instI > rtestPeakIscA) rtestPeakIscA = instI;
+      rtestLastIscA = instI;
+      rawIscTrkMv = sensorMv;
+
+      if (instI > RELAY_TEST_OVERCURRENT_A || sensorMv > 4250.0f || sensorMv < 750.0f) {
+        triggerOvercurrentSafetyTrip("Relay B (Tấm Xoay)", instI, sensorMv);
+        return;
+      }
+
+      if (now - relayTestPhaseStartMs >= RELAY_TEST_SHORT_MS) {
+        float mvIscAdc = readAdcMilliVoltsFiltered(PIN_ADC_ISC_TRK);
+        float mvSensor = mvIscAdc * calAcsDividerGain;
+        rawIscTrkMv = mvSensor;
+        float iscFinal = fabs(mvSensor - rtestZeroMv) / calAcsSensMvPerA;
+        if (iscFinal < 0.03f) iscFinal = 0.0f;
+        liveIscTrk = iscFinal;
+        rtestLastIscA = iscFinal;
+
+        setRelayB(false);
+        relayTestPhaseStartMs = millis();
+        relayTestState = RTEST_SAFE_B_ARC;
+      }
+      break;
+    }
+
+    case RTEST_SAFE_B_ARC: {
+      if (now - relayTestPhaseStartMs >= 50UL) {
+        setRelayA(false);
+        relayTestState = RTEST_IDLE;
+        relayTestActiveCmd = "idle";
+        relayTestOk = true;
+        snprintf(msgBuf, sizeof(msgBuf),
+                 "OK Relay B (G41 + liên động A): Voc_trk=%.2fV | Isc_trk=%.2fA (đỉnh %.2fA) — Đã nhả an toàn!",
+                 rtestVocV, rtestLastIscA, rtestPeakIscA);
+        relayTestResult = String(msgBuf);
+        Serial.printf(">> [RELAY TEST DONE] %s\n", msgBuf);
+        pushRelayTestStatusToFirebase();
+      }
+      break;
+    }
+
+    case RTEST_SAFE_D_WAIT_C: {
+      if (now - relayTestPhaseStartMs >= 250UL) {
+        float mvVoc = readAdcMilliVoltsFiltered(PIN_ADC_VOC_STA);
+        rawVocStaMv = mvVoc;
+        rtestVocV = (mvVoc / 1000.0f) * calVocScaleSta;
+        if (rtestVocV < 0.3f) rtestVocV = 0.0f;
+        liveVocSta = rtestVocV;
+
+        rtestZeroMv = readAdcMilliVoltsFiltered(PIN_ADC_ISC_STA) * calAcsDividerGain;
+        if (rtestZeroMv < 1500.0f || rtestZeroMv > 3500.0f) {
+          setRelayC(false);
+          relayTestState = RTEST_IDLE;
+          relayTestActiveCmd = "idle";
+          relayTestOk = false;
+          snprintf(msgBuf, sizeof(msgBuf),
+                   "HỦY TEST RELAY D! ACS712 #1 lệch điểm 0 (%.0fmV ngoài 1500..3500mV) — Kiểm tra lại cầu chia áp 10k/20k!",
+                   rtestZeroMv);
+          relayTestResult = String(msgBuf);
+          Serial.printf(">> [RELAY TEST ABORT] %s\n", msgBuf);
+          pushRelayTestStatusToFirebase();
+          return;
+        }
+        zeroAcsMvSta = rtestZeroMv;
+        setRelayD(true);
+        relayTestPhaseStartMs = millis();
+        relayTestState = RTEST_SAFE_D_PULSE;
+      }
+      break;
+    }
+
+    case RTEST_SAFE_D_PULSE: {
+      float sensorMv = 0.0f;
+      float instI = readInstantAcsCurrentA(PIN_ADC_ISC_STA, rtestZeroMv, sensorMv);
+      if (instI > rtestPeakIscA) rtestPeakIscA = instI;
+      rtestLastIscA = instI;
+      rawIscStaMv = sensorMv;
+
+      if (instI > RELAY_TEST_OVERCURRENT_A || sensorMv > 4250.0f || sensorMv < 750.0f) {
+        triggerOvercurrentSafetyTrip("Relay D (Tấm Cố Định)", instI, sensorMv);
+        return;
+      }
+
+      if (now - relayTestPhaseStartMs >= RELAY_TEST_SHORT_MS) {
+        float mvIscAdc = readAdcMilliVoltsFiltered(PIN_ADC_ISC_STA);
+        float mvSensor = mvIscAdc * calAcsDividerGain;
+        rawIscStaMv = mvSensor;
+        float iscFinal = fabs(mvSensor - rtestZeroMv) / calAcsSensMvPerA;
+        if (iscFinal < 0.03f) iscFinal = 0.0f;
+        liveIscSta = iscFinal;
+        rtestLastIscA = iscFinal;
+
+        setRelayD(false);
+        relayTestPhaseStartMs = millis();
+        relayTestState = RTEST_SAFE_D_ARC;
+      }
+      break;
+    }
+
+    case RTEST_SAFE_D_ARC: {
+      if (now - relayTestPhaseStartMs >= 50UL) {
+        setRelayC(false);
+        relayTestState = RTEST_IDLE;
+        relayTestActiveCmd = "idle";
+        relayTestOk = true;
+        snprintf(msgBuf, sizeof(msgBuf),
+                 "OK Relay D (G39 + liên động C): Voc_sta=%.2fV | Isc_sta=%.2fA (đỉnh %.2fA) — Đã nhả an toàn!",
+                 rtestVocV, rtestLastIscA, rtestPeakIscA);
+        relayTestResult = String(msgBuf);
+        Serial.printf(">> [RELAY TEST DONE] %s\n", msgBuf);
+        pushRelayTestStatusToFirebase();
+      }
+      break;
+    }
+
+    case RTEST_PULSE_E: {
+      if (now - relayTestStartMs >= relayTestDurationMs) {
+        setLamp12vRelay(savedLampStateBeforePulse);
+        relayTestPulseEActive = false;
+        relayTestState = RTEST_IDLE;
+        relayTestActiveCmd = "idle";
+        relayTestOk = true;
+        relayTestResult = "OK Relay E (G42 - Đèn 12V): Đã nháy thử 3s → Trả về trạng thái cũ.";
+        Serial.println(">> [RELAY TEST DONE] Relay E (Den 12V) da nhay thu 3s xong!");
+        pushRelayTestStatusToFirebase();
+      }
+      break;
+    }
+
+    default:
+      forceAllRelaysOff();
+      break;
   }
 }
 
@@ -1569,6 +2217,8 @@ void setup() {
   if (lampOnSec < 60 || lampOnSec > 360 * 60) lampOnSec = 15 * 60;
   if (lampOffSec < 60 || lampOffSec > 360 * 60) lampOffSec = 15 * 60;
   lastLampConfigApplyTs = prefs.getULong64("lamp_app_ts", 0);
+  autoMeasurePaused = prefs.getBool("auto_pause", false);
+  lastRelayTestTs = prefs.getULong64("rtest_ts", 0);
   if (lampAutoDisabled) {
     setLamp12vRelay(lampManualState);
   }
@@ -1720,8 +2370,10 @@ void loop() {
     pushHeartbeatToFirebase();
   }
 
-  // Chạy máy trạng thái đóng ngắt Relay A-B-C-D đo Voc & Isc + đọc nhiệt độ DS18B20 (Chỉ chạy khi thức)
+  // Chạy máy trạng thái test từng Relay an toàn & máy trạng thái đo Voc/Isc tự động
   if (!otaInProgress) {
+    runRelayTestStateMachine();
+    pollRelayTestFast();
     updatePanelTemperatures();
     runMeasurementStateMachine();
   }
