@@ -32,8 +32,9 @@
 #include <esp_system.h>
 #include <float.h>
 
-#define CURRENT_FIRMWARE_VERSION "2.3.20"
+#define CURRENT_FIRMWARE_VERSION "2.3.24"
 #define MANUAL_SERIAL_TEST_MODE 0
+#define MANUAL_SERIAL_KEEP_WIFI 0
 
 #include <FastAccelStepper.h>
 #include <Firebase_ESP_Client.h>
@@ -425,18 +426,18 @@ inline float getPulsesPerCount() {
 // =========================================================================
 // ĐỘNG HỌC VÍT ME BƯỚC 8MM TRỤC 2 (Tỉ số 1:3, DM556 = 25600 xung/vòng, Encoder 600 PPR 4X đồng trục vít me)
 // =========================================================================
-// Quy ước tiltSignedDeg: +60.0° = nghiêng 60° về phía sáng (tại CTHT 2, Cnt = 0)
-//                         0.0° = nằm ngang phẳng (Zenith, Cnt = 44349)
-//                        -30.0° = nghiêng 30° về phía chiều (Cuối hành trình an toàn, Cnt = 66174)
+// Quy ước tiltSignedDeg: +55.0° = nghiêng 55° về phía sáng (tại CTHT 2, Cnt = 0)
+//                         0.0° = nằm ngang phẳng (Zenith, Cnt = 40629)
+//                        -15.0° = nghiêng 15° về phía chiều (Cuối hành trình an toàn, Cnt = 57620)
 static const float EL_DM556_PULSES_PER_REV = 25600.0f; // ON 1, 3, 8 trên DM556 Trục 2: 2.7A Peak, 25600 xung/vòng -> 32.0 xung/count
 static const float EL_GEAR_RATIO = 3.0f;
 static const float EL_ENCODER_CPR = 2400.0f;
-static const int32_t EL_SCREW_MAX_COUNTS = 66174;
-static const int32_t EL_SCREW_ZENITH_COUNTS = 44349;
-static const int32_t EL_SCREW_COUNTS[5] = { 0, 20275, 44349, 54001, 66174 };
-static const float   EL_SCREW_TILTS[5]  = { 60.0f, 30.0f, 0.0f, -12.0f, -30.0f };
-static const float    EL_MIN_SAFE_TILT_DEG     = -29.5f;
-static const float    EL_MAX_SAFE_TILT_DEG     =  59.5f;
+static const int32_t EL_SCREW_MAX_COUNTS = 57620;
+static const int32_t EL_SCREW_ZENITH_COUNTS = 40629;
+static const int32_t EL_SCREW_COUNTS[5] = { 0, 18690, 40629, 49125, 57620 };
+static const float   EL_SCREW_TILTS[5]  = { 55.0f, 27.5f, 0.0f, -7.5f, -15.0f };
+static const float    EL_MIN_SAFE_TILT_DEG     = -14.5f;
+static const float    EL_MAX_SAFE_TILT_DEG     =  54.5f;
 static const uint32_t EL_TRACK_BASE_SPEED_HZ   = 32000;
 static const uint32_t EL_TRACK_MIN_SPEED_HZ    = 22000;
 static const uint32_t EL_TRACK_MAX_SPEED_HZ    = 36000;
@@ -687,6 +688,12 @@ bool homedAz = false;
 bool homedEl = false;
 bool systemHomed = false;
 bool homingFault = false;
+bool stallFaultM1 = false;
+uint8_t m1StallRetryCount = 0;
+bool m1StallRetryPending = false;
+unsigned long m1StallRetryAtMs = 0;
+float m1LastTargetAzDeg = 0.0f;
+static const uint32_t AZ_STALL_RETRY_SPEED_HZ = 1000;
 bool stallFaultM2 = false;
 uint8_t m2StallRetryCount = 0;
 bool m2StallRetryPending = false;
@@ -725,20 +732,19 @@ void recordHomingEvent(const char* reason) {
 // Tốc độ (Hz = steps/s) và Gia tốc (steps/s^2) phần cứng FastAccelStepper (Mặc
 // định êm ái, an toàn, mô-men xoắn cao)
 uint32_t manualSpeedHz =
-    1200; // Tốc độ chạy tay (Hz) - tương đương ~350us của code cũ, chạy đầm, êm
-uint32_t autoSpeedHz = 1600; // Tốc độ Homing tự động (Hz)
-uint32_t stepperAccel = 2400; // Gia tốc (steps/s^2) - tạo dốc S-curve êm ái
-                              // trong 0.5s, không giật giàn cơ
+    1000; // Tốc độ chạy tay Trục 1 (Hz) - mô-men xoắn cao, chạy đầm, êm
+uint32_t autoSpeedHz = 1000; // Tốc độ bám / Homing tự động Trục 1 (Hz)
+uint32_t stepperAccel = 1500; // Gia tốc Trục 1 (steps/s^2) - tạo dốc êm ái, không giật cục
 int stepsPerPress =
     400; // Số bước mỗi lần bấm phím A/D (400 bước vừa phải như code 1 motor cũ)
-uint32_t manualSpeedHz1 = 1200, manualSpeedHz2 = EL_HOME_FAST_SPEED_HZ;
-uint32_t stepperAccel1 = 7000, stepperAccel2 = EL_HOME_ACCEL_HZ_S;
+uint32_t manualSpeedHz1 = 1000, manualSpeedHz2 = EL_HOME_FAST_SPEED_HZ;
+uint32_t stepperAccel1 = 1500, stepperAccel2 = EL_HOME_ACCEL_HZ_S;
 int stepsPerPress1 = 400, stepsPerPress2 = 25600;
 
 // Thông số Homing 2 giai đoạn (Two-Stage Precision Homing: Fast -> Retract ->
 // Creep)
 const uint32_t HOME_FAST_SPEED_HZ =
-    1200; // Giai đoạn 1: Tiếp cận nhanh vừa phải (Hz)
+    900; // Giai đoạn 1: Tiếp cận chắc chắn, mô-men cao (Hz)
 const uint32_t HOME_CREEP_SPEED_HZ =
     200; // Giai đoạn 3: Rà chậm tiếp xúc chính xác (Hz, sai số <= 1 bước)
 const int32_t HOME_RETRACT_STEPS =
@@ -812,6 +818,13 @@ enum TrackCyclePhase {
 };
 TrackCyclePhase trackCyclePhase = TRACK_CYCLE_ADJUSTING;
 unsigned long trackHoldStartTimeMs = 0;
+float holdTargetAzDeg = 0.0f;
+float holdTargetElTiltDeg = 0.0f;
+unsigned long holdDriftDetectStartMs = 0;
+int32_t holdHwEnc1Baseline = 0;
+bool holdHwEnc1Valid = false;
+int32_t lastAzWindCounts = 0;
+float lastAzWindDeg = 0.0f;
 bool isMaxAzimuthReached = false;
 
 // Lưu mục tiêu bám thời gian thực để gửi Telemetry lên Dashboard
@@ -900,9 +913,7 @@ void updateHardwareEncoders() {
   pcnt_get_counter_value(PCNT_UNIT_0, &hw1);
   pcnt_get_counter_value(PCNT_UNIT_1, &hw2);
 
-  // Trục 1: Encoder phần cứng bị hỏng do nước mưa -> Đồng bộ từ vi bước FastAccelStepper
-  // 32 vi bước = 1 count encoder (25600 pulses/rev * 3 gear / 2400 cpr = 32.0)
-  // Thực hiện tính toán ngoài spinlock để triệt tiêu hoàn toàn nguy cơ deadlock/watchdog
+  // Trục 1: tạm chạy Open-Loop từ vi bước FastAccelStepper, đọc song song Encoder 1 vào hwEncoderCount1 để chẩn đoán
   int32_t calcCount1 = 0;
   if (stepper1) {
     calcCount1 = (int32_t)(stepper1->getCurrentPosition() / 32);
@@ -964,6 +975,13 @@ int32_t getEncoderCount1() {
   return val;
 }
 
+int32_t getHwEncoderCount1() {
+  portENTER_CRITICAL(&encMux);
+  int32_t val = hwEncoderCount1;
+  portEXIT_CRITICAL(&encMux);
+  return val;
+}
+
 int32_t getEncoderCount2() {
   portENTER_CRITICAL(&encMux);
   int32_t val = encoderCount2;
@@ -977,6 +995,7 @@ void resetEncoder1(int32_t val = 0) {
   portENTER_CRITICAL(&encMux);
   lastPcntVal1 = 0;
   encoderCount1 = val;
+  hwEncoderCount1 = val;
   swEncoderCount1 = val;
   swOldState1 = (digitalRead(M1_ENC_A_PIN) << 1) | digitalRead(M1_ENC_B_PIN);
   portEXIT_CRITICAL(&encMux);
@@ -1809,9 +1828,9 @@ void moveToAfternoonHoldPosition() {
   float holdPhi = (lastAfternoonPhi >= 45.0f && lastAfternoonPhi <= maxAzLimit)
                       ? lastAfternoonPhi
                       : (maxAzLimit - 0.2f);
-  float holdEps = (lastAfternoonEps >= -29.5f && lastAfternoonEps <= 0.0f)
+  float holdEps = (lastAfternoonEps >= EL_MIN_SAFE_TILT_DEG && lastAfternoonEps <= 0.0f)
                       ? lastAfternoonEps
-                      : -29.0f;
+                      : (EL_MIN_SAFE_TILT_DEG + 0.5f);
 
   Serial.printf("   [2/3] Dang dua gian pin ve vi tri giu buoc cuoi chieu: Phi = %+.2f°, Tilt = %+.2f°...\n",
                 holdPhi, holdEps);
@@ -1918,7 +1937,7 @@ void checkStallProtection() {
   } else if (!m1Running && m1WasRunning) {
     m1WasRunning = false;
   } else if (m1Running && m1WasRunning) {
-    // Trục 1: Encoder hỏng do nước mưa -> Tắt stall check M1 để chạy Open-Loop Step Tracking mượt mà
+    // Tạm tắt stall check M1 để chạy Open-Loop Step Tracking chẩn đoán Encoder 1
   }
 
   static unsigned long m2MoveStartTime = 0;
@@ -2803,10 +2822,10 @@ bool stepPositionControl(int axis, float targetDeg, uint32_t speedHz) {
     FuzzyOutput fz1 = computeFuzzyAdjustment(eNorm1, deNorm1);
     float kpEff1 = fmaxf(1.0f, gBestAz.kp + fz1.deltaKp);
     if (speedHz == 0) {
-      float baseSpd = ParamRegistry.get("POS_STEP_SPEED_HZ", 2000.0f);
+      float baseSpd = ParamRegistry.get("POS_STEP_SPEED_HZ", 1000.0f);
       float kpBase1 = (gBestAz.kp > 1.0f) ? gBestAz.kp : 3.05f;
       speedHz =
-          (uint32_t)constrain(baseSpd * (kpEff1 / kpBase1), 800.0f, 3500.0f);
+          (uint32_t)constrain(baseSpd * (kpEff1 / kpBase1), 600.0f, 1200.0f);
     }
 
     if (fabs(errDeg) <= deadbandDeg ||
@@ -2834,15 +2853,14 @@ bool stepPositionControl(int axis, float targetDeg, uint32_t speedHz) {
       }
     }
 
-    // ĐIỀU KHIỂN VỊ TRÍ TUYỆT ĐỐI (ABSOLUTE POSITIONING):
-    // Tuyệt đối không dùng relative move(steps) định kỳ để tránh tích lũy xung phi mã
-    // (Yêu cầu 6: Bỏ forceStopAndNewPosition để giữ trọn vẹn độ phân giải vi bước)
+    // Tạm chạy Open-Loop Step Tracking trên Trục 1 (bỏ resync từ Encoder 1)
 
     int32_t targetSteps = (int32_t)((targetDeg / degPerCount) * pulsesPerCount);
     int32_t maxSteps = (int32_t)((safeMax / degPerCount) * pulsesPerCount);
     if (targetSteps < 0) targetSteps = 0;
     if (targetSteps > maxSteps) targetSteps = maxSteps;
 
+    m1LastTargetAzDeg = targetDeg;
     s->setSpeedInHz(speedHz);
     s->setAcceleration(stepperAccel);
     s->moveTo(targetSteps);
@@ -3178,6 +3196,7 @@ void pushTelemetryToFirebase() {
   trk.set("homedAz", homedAz);
   trk.set("homedEl", homedEl);
   trk.set("homingFault", homingFault);
+  trk.set("stallFaultM1", stallFaultM1);
   trk.set("stallFaultM2", stallFaultM2);
   trk.set("home_glitch_az", (int)homeGlitchCount1);
   trk.set("home_glitch_el", (int)homeGlitchCount2);
@@ -3185,7 +3204,8 @@ void pushTelemetryToFirebase() {
   trk.set("last_homing_reason", lastHomingReason);
   trk.set("home_error_deg_az", homeErrorDeg1);
   trk.set("home_error_deg_el", homeErrorDeg2);
-  trk.set("az_feedback", "OPEN_LOOP");
+  trk.set("az_feedback", "HYBRID_HOLD_RECOVERY");
+  trk.set("el_feedback", "CLOSED_LOOP");
 
   // Thong so co hoc & Gioi han mem (Bao ve phan cung va hien thi chuan)
   trk.set("k_enc_deg_per_pulse", getDegPerCount());
@@ -3195,8 +3215,23 @@ void pushTelemetryToFirebase() {
   trk.set("soft_max_az", getAzMaxSoftLimitDeg());
   trk.set("soft_min_el", getElMinSoftLimitDeg());
   trk.set("soft_max_el", getElMaxSoftLimitDeg());
-  trk.set("step_error_counts", 0);
-  trk.set("step_error_deg", 0.0f);
+  int32_t stepErrCntAz = (trackCyclePhase == TRACK_CYCLE_HOLD && holdHwEnc1Valid) ? lastAzWindCounts : 0;
+  float stepErrDegAz = (trackCyclePhase == TRACK_CYCLE_HOLD && holdHwEnc1Valid) ? lastAzWindDeg : 0.0f;
+  int32_t stepErrCntEl = 0;
+  float stepErrDegEl = 0.0f;
+  if (homedEl && stepper2) {
+    int32_t expectedCntEl = (int32_t)lroundf((float)stepper2->getCurrentPosition() / getPulsesPerCountEl());
+    stepErrCntEl = abs(getEncoderCount2()) - expectedCntEl;
+    stepErrDegEl = getAxis2TiltSignedDeg() - count2ToTiltSignedDeg(expectedCntEl);
+  }
+  bool flagStepLoss = (homedAz && fabs(stepErrDegAz) >= 2.0f) || (homedEl && fabs(stepErrDegEl) >= 2.0f);
+  trk.set("step_error_counts", (int)stepErrCntAz);
+  trk.set("step_error_deg", stepErrDegAz);
+  trk.set("step_error_counts_az", (int)stepErrCntAz);
+  trk.set("step_error_deg_az", stepErrDegAz);
+  trk.set("step_error_counts_el", (int)stepErrCntEl);
+  trk.set("step_error_deg_el", stepErrDegEl);
+  trk.set("flag_step_loss", flagStepLoss);
 
   // Trạng thái vận hành thực tế (A6, Mục 8: Chỉ hiện MOVE khi Encoder xác nhận
   // có chuyển động)
@@ -3208,7 +3243,7 @@ void pushTelemetryToFirebase() {
   trk.set("mode", (currentTrackSource != TRACK_SRC_OFF) ? "AUTO" : "MANUAL");
 
   const char *stStr = "IDLE";
-  if (homingFault || stallFaultM2 || systemFsmState == FSM_STATE_FAULT) {
+  if (homingFault || stallFaultM1 || stallFaultM2 || systemFsmState == FSM_STATE_FAULT) {
     stStr = "FAULT";
   } else if (isEmergencyCoverActive) {
     stStr = "EMERGENCY_COVER";
@@ -3255,7 +3290,7 @@ void pushTelemetryToFirebase() {
     trk.set("holdRemainSec", 0);
   } else if (isDeviceSleeping) {
     trk.set("wake_at", "04:00");
-    if (homingFault || stallFaultM2) {
+    if (homingFault || stallFaultM1 || stallFaultM2) {
       trk.set("displayState", "NGỦ ĐÔNG (LỖI HOMING/KẸT!)");
     } else {
       trk.set("displayState", "NGỦ ĐÔNG (04:00)");
@@ -3263,7 +3298,15 @@ void pushTelemetryToFirebase() {
     trk.set("holdRemainSec", 0);
   } else {
     trk.set("wake_at", "AWAKE");
-    if (stallFaultM2) {
+#if MANUAL_SERIAL_TEST_MODE
+    trk.set("displayState", "CHẾ ĐỘ ĐO HÀNH TRÌNH (KHÔNG DÂY)");
+    trk.set("holdRemainSec", 0);
+#else
+    if (stallFaultM1 && stallFaultM2) {
+      trk.set("displayState", "LOI KET CA 2 TRUC (STALL)");
+    } else if (stallFaultM1) {
+      trk.set("displayState", "LOI KET TRUC 1 (STALL)");
+    } else if (stallFaultM2) {
       trk.set("displayState", "LOI KET TRUC 2 (STALL)");
     } else if (homingFault) {
       trk.set("displayState", "LOI HOMING (CAN KIEM TRA)");
@@ -3302,6 +3345,7 @@ void pushTelemetryToFirebase() {
       trk.set("displayState", stStr);
       trk.set("holdRemainSec", 0);
     }
+#endif
   }
 
   // Nguồn thuật toán bám (Mục 4 & 5): EPHEMERIS_ONLY, SENSOR_ONLY, HYBRID, NONE
@@ -4265,7 +4309,7 @@ void telemetryTask(void *pvParameters) {
     // Cập nhật nhịp tim Core 0 liên tục cho Core 1 giám sát (Dual-Core Watchdog)
     lastCore0HeartbeatMs = now;
 
-#if !MANUAL_SERIAL_TEST_MODE
+#if (!MANUAL_SERIAL_TEST_MODE || MANUAL_SERIAL_KEEP_WIFI)
     rtcWdtTelStage = 1;
     // 0. Tự động phục hồi kết nối WiFi ngầm thông minh (chống nghẽn Driver ESP-IDF)
     static unsigned long wifiDisconnectStartMs = 0;
@@ -4372,11 +4416,11 @@ void telemetryTask(void *pvParameters) {
       printTelemetryIfChanged();
     }
 
-#if !MANUAL_SERIAL_TEST_MODE
+#if (!MANUAL_SERIAL_TEST_MODE || MANUAL_SERIAL_KEEP_WIFI)
     rtcWdtTelStage = 7;
-    // 4. Đẩy Telemetry lên Firebase RTDB mỗi 5.0s/lần (cực kỳ ổn định, triệt tiêu nghẽn TLS & heap fragmentation)
+    // 4. Đẩy Telemetry lên Firebase RTDB mỗi 5.0s/lần (hoặc 2.0s khi đo không dây)
     // (Mục 9)
-    unsigned long fbPushInterval = 5000;
+    unsigned long fbPushInterval = MANUAL_SERIAL_TEST_MODE ? 2000 : 5000;
     if (!otaInProgress && now - lastFbPushTime >= fbPushInterval) {
       lastFbPushTime = now;
       pushTelemetryToFirebase();
@@ -4655,8 +4699,8 @@ bool homeAxisToSwitch(int axis) {
   int32_t retractExtra1 = (axis == 1) ? 200 : (int32_t)(100.0f * getPulsesPerCountEl());
   int32_t retractExtra2 = (axis == 1) ? 100 : (int32_t)(50.0f * getPulsesPerCountEl());
   uint32_t timeoutTouch1 = (axis == 1) ? 45000 : 85000;
-  // Giới hạn số bước tối đa cho phép khi Homing (Trục 1: 48,000 bước ~225°; Trục 2: 70,000 counts vít me)
-  const int32_t maxHomeSteps = (axis == 1) ? 48000 : (int32_t)(70000.0f * getPulsesPerCountEl());
+  // Giới hạn số bước tối đa cho phép khi Homing (Trục 1: 48,000 bước ~225°; Trục 2: 62,000 counts vít me)
+  const int32_t maxHomeSteps = (axis == 1) ? 48000 : (int32_t)(62000.0f * getPulsesPerCountEl());
 
   // BƯỚC 0: NẾU ĐANG CHẠM HOME TỪ TRƯỚC -> LÙI RA XA ĐỂ NHẢ SWITCH
   if (isTriggered()) {
@@ -4886,6 +4930,7 @@ bool homeAxisToSwitch(int axis) {
     }
     if (isTriggered()) {
       if (confirmStaticTouch(100)) {
+        updateHardwareEncoders();
         break;
       }
       if (userCancelled)
@@ -4977,6 +5022,7 @@ bool homeAxisToSwitch(int axis) {
     }
     if (isTriggered()) {
       if (confirmStaticTouch(100)) {
+        updateHardwareEncoders();
         break;
       }
       if (userCancelled)
@@ -5060,8 +5106,8 @@ bool homeAxisToSwitch(int axis) {
   delay(100);
 
   // Tự động kiểm tra cực tính Encoder Trục 2 khi lùi ra khỏi CTHT 2 (luôn đảm bảo đếm DƯƠNG +)
+  updateHardwareEncoders();
   if (axis == 2) {
-    updateHardwareEncoders();
     if (getEncoderCount2() < -5) {
       invertEncoderDir2 = !invertEncoderDir2;
       prefs.putBool("inv_enc2", invertEncoderDir2);
@@ -5080,9 +5126,12 @@ bool homeAxisToSwitch(int axis) {
 
   Serial.printf(">> [HOMING HOAN TAT 100%%] %s DA XAC THUC DU 3 LAN CHAM & LUI NHA SWITCH -> MOC CHUAN TUYET DOI! (Vi tri: %ld buoc, %ld counts)\n",
                 axisName, (long)pullSteps, (long)pullEncCounts);
-  if (axis == 1)
+  if (axis == 1) {
     homedAz = true;
-  else {
+    stallFaultM1 = false;
+    m1StallRetryCount = 0;
+    m1StallRetryPending = false;
+  } else {
     homedEl = true;
     stallFaultM2 = false;
     m2StallRetryCount = 0;
@@ -5194,9 +5243,12 @@ bool runDualHomingToSwitches() {
 
   // 1. Trục 2 (Elevation) Home trước để nâng giàn pin an toàn, chống cấn khung
   homingFault = false;
+  stallFaultM1 = false;
   stallFaultM2 = false;
   homeGlitchCount1 = 0;
   homeGlitchCount2 = 0;
+  m1StallRetryCount = 0;
+  m1StallRetryPending = false;
   m2StallRetryCount = 0;
   m2StallRetryPending = false;
   Serial.println(">> [GIAI DOAN 1/2] BAT DAU HOMING TRUC 2 (ELEVATION)...");
@@ -5239,6 +5291,7 @@ bool runDualHomingToSwitches() {
 
   systemHomed = true;
   homingFault = false;
+  stallFaultM1 = false;
   stallFaultM2 = false;
   Serial.println("\n>> [HOMING CHOT MOC HOAN TAT 100%] Ca 2 truc da chot "
                  "switch 0.0° tuyet doi!");
@@ -5460,6 +5513,16 @@ void setup() {
     Serial.printf(">> [MIGRATION v2.3.4] AZ max: %.1f->200.0° | EL: [%.1f, %.1f]->[30.0, 90.0]° (Da luu NVS)\n",
                   oldSoftMaxAz, oldSoftMinEl, oldSoftMaxEl);
   }
+  if (!prefs.getBool("mig_v2324", false)) {
+    prefs.putBool("inv_enc1", true);
+    ParamRegistry.set("ENC_INVERT_AZ", 1.0f, PARAM_SRC_MANUAL, "V2324");
+    ParamRegistry.set("MANUAL_SPEED_AZ", 1000.0f, PARAM_SRC_MANUAL, "V2324");
+    ParamRegistry.set("POS_STEP_SPEED_HZ", 1000.0f, PARAM_SRC_MANUAL, "V2324");
+    ParamRegistry.set("U_MAX_ACCEL_AZ", 1500.0f, PARAM_SRC_MANUAL, "V2324");
+    CalibrationStore.save();
+    prefs.putBool("mig_v2324", true);
+    Serial.println(">> [MIGRATION v2.3.24] ENC1_INV=TRUE | AZ speed=1000Hz, accel=1500Hz/s (Da luu NVS)");
+  }
   loadLastHandledCmdId();
 
   // Khởi tạo Bench Wizard (16 bước B0-B15 & Operation Gating)
@@ -5468,8 +5531,8 @@ void setup() {
   // Đồng bộ vị trí Encoder & tốc độ từ ParamRegistry
   encoderLocation = (EncoderLocation)ParamRegistry.getInt(
       "ENCODER_ON_LOAD", (int)ENCODER_LOC_UNKNOWN);
-  manualSpeedHz = (uint32_t)ParamRegistry.get("MANUAL_SPEED_AZ", 2000.0f);
-  stepperAccel = (uint32_t)ParamRegistry.get("U_MAX_ACCEL_AZ", 5000.0f);
+  manualSpeedHz = (uint32_t)ParamRegistry.get("MANUAL_SPEED_AZ", 1000.0f);
+  stepperAccel = (uint32_t)ParamRegistry.get("U_MAX_ACCEL_AZ", 1500.0f);
 #if MANUAL_SERIAL_TEST_MODE
   manualSpeedHz1 = manualSpeedHz; // Trục 1 giữ nguyên tốc độ cũ (1200 Hz)
   stepperAccel1  = stepperAccel;  // Trục 1 giữ nguyên gia tốc cũ (7000)
@@ -5491,7 +5554,7 @@ void setup() {
   }
 #endif
   invertEncoderDir1 = prefs.getBool(
-      "inv_enc1", (ParamRegistry.getInt("ENC_INVERT_AZ", 0) == 1));
+      "inv_enc1", (ParamRegistry.getInt("ENC_INVERT_AZ", 1) == 1));
   invertEncoderDir2 = prefs.getBool(
       "inv_enc2", (ParamRegistry.getInt("ENC_INVERT_EL", 0) == 1));
   if (!prefs.isKey("def_cnt1"))
@@ -5690,7 +5753,7 @@ void setup() {
     updateEsp2PowerBySchedule(true);
   }
 
-#if !MANUAL_SERIAL_TEST_MODE
+#if (!MANUAL_SERIAL_TEST_MODE || MANUAL_SERIAL_KEEP_WIFI)
   // Nâng timeout Task WDT lên 30s sớm để IDLE0 trên Core 0 không bị ngắt 5s trong lúc khởi động/homing
   esp_task_wdt_init(30, true);
 
@@ -5785,7 +5848,7 @@ void setup() {
   Serial.println(
       "   -> Tach hoan toan khoi Core 0 de tranh xung dot WiFi/IDLE0!\n");
 
-#if !MANUAL_SERIAL_TEST_MODE
+#if (!MANUAL_SERIAL_TEST_MODE || MANUAL_SERIAL_KEEP_WIFI)
   // 9. Khởi tạo ArduinoOTA để nạp code và điều khiển từ xa qua WiFi
   ArduinoOTA.setHostname("esp32-solar-tracker");
   ArduinoOTA.setPassword("solar2026");
@@ -5858,6 +5921,7 @@ void setup() {
     homedEl = true;
     systemHomed = true;
     homingFault = false;
+    stallFaultM1 = false;
     stallFaultM2 = false;
     currentTrackSource = TRACK_SRC_OFF;
     autoOpticalTracking = false;
@@ -6378,7 +6442,7 @@ void loop() {
   rtcPosMagic = 0x504F5336UL;
   rtcSavedEnc1 = getEncoderCount1();
   rtcSavedEnc2 = getEncoderCount2();
-  rtcSavedHomed = (systemHomed && homedAz && homedEl && !homingFault && !stallFaultM2) ? 1 : 0;
+  rtcSavedHomed = (systemHomed && homedAz && homedEl && !homingFault && !stallFaultM1 && !stallFaultM2) ? 1 : 0;
   rtcSavedSleeping = (systemFsmState == FSM_STATE_LIGHT_SLEEP || systemFsmState == FSM_STATE_PREP_SLEEP) ? 1 : 0;
   esp_task_wdt_reset();
 
@@ -7063,6 +7127,7 @@ void loop() {
       autoOpticalTracking = false;
     } else {
     Serial.println(">> [REMOTE HOMING] Hoan thanh Homing!");
+#if !MANUAL_SERIAL_TEST_MODE
     int curY = 0, curM = 0, curD = 0, curH = 0, curMin = 0, curS = 0;
     float curT = 0.0f;
     readDS3231(curY, curM, curD, curH, curMin, curS, curT);
@@ -7074,6 +7139,7 @@ void loop() {
       systemFsmState = FSM_STATE_TRACKING;
       Serial.println(">> [REMOTE HOMING] Ban ngay -> Tu dong tiep tuc bam nhat Hybrid!");
     }
+#endif
     }
     requestTelemetryPrint();
   }
@@ -7164,8 +7230,11 @@ void loop() {
       stepper2->stopMove();
     stateM1 = STATE_IDLE;
     stateM2 = STATE_IDLE;
+    stallFaultM1 = false;
     stallFaultM2 = false;
     homingFault = false;
+    m1StallRetryCount = 0;
+    m1StallRetryPending = false;
     m2StallRetryCount = 0;
     m2StallRetryPending = false;
     if (systemFsmState == FSM_STATE_FAULT) {
@@ -7640,27 +7709,91 @@ void loop() {
               900000UL; // Bao ve: Luon giu buoc toi thieu 15 phut (900,000 ms)
         unsigned long elapsedHold = millis() - trackHoldStartTimeMs;
 
-        if (elapsedHold >= holdDuration) {
-          // Hết 15 phút giữ bước -> Kích hoạt chu kỳ tính toán và điều chỉnh
-          // mới
-          trackCyclePhase = TRACK_CYCLE_ADJUSTING;
-          Serial.println("\n>> [TRACK 15-MIN CYCLE] Da het 15 phut dung im! "
-                         "Bat dau chu ky tinh toan NOAA + Fuzzy-PID (PSO cached) va "
-                         "dieu chinh vi tri moi...");
-          if (!psoHasConverged) {
-            runPsoOptimization();
+        // Giám sát gió / ngoại lực làm lệch góc trong khi ngắt dòng giữ ENA lúc nghỉ 15 phút:
+        // - Trục 1: Đọc độ lệch tương đối của Encoder 1 (so với mốc lúc mới vào nghỉ 15p) để không bị ảnh hưởng khi đai chùn lúc chạy.
+        // - Trục 2: Đọc góc nghiêng thực tế từ Encoder 2.
+        static unsigned long lastWindCheckMs = 0;
+        bool windRecoveryTriggered = false;
+        auto applyAzWindComp = [&](int32_t windCnt, float windDeg) {
+          if (homedAz && holdHwEnc1Valid && stepper1 && fabs(windDeg) >= 0.45f) {
+            float ppcAz = getPulsesPerCount();
+            float dpcAz = getDegPerCount();
+            float safeMax = CFG_I_AZ_MAX_SOFT_LIMIT_DEG - 0.2f;
+            int32_t maxSteps1 = (int32_t)((safeMax / dpcAz) * ppcAz);
+            int32_t curSteps1 = stepper1->getCurrentPosition();
+            int32_t newSteps1 = curSteps1 + (int32_t)lroundf((float)windCnt * ppcAz);
+            if (newSteps1 < 0) newSteps1 = 0;
+            if (newSteps1 > maxSteps1) newSteps1 = maxSteps1;
+            stepper1->forceStopAndNewPosition(newSteps1);
+            updateHardwareEncoders();
+            Serial.printf(">> [ENC1 HOLD COMP] Cap nhat lech gio Truc 1: %+ld cnt (%+.2f°) -> Stepper1 %ld -> %ld buoc\n",
+                          (long)windCnt, windDeg, (long)curSteps1, (long)newSteps1);
           }
-        } else {
-          static unsigned long lastHoldLogMs = 0;
-          if (millis() - lastHoldLogMs >=
-              15000) { // Mỗi 15 giây thông báo 1 lần
-            lastHoldLogMs = millis();
-            unsigned long remainSec = (holdDuration - elapsedHold) / 1000UL;
-            Serial.printf(
-                ">> [HOLD 15-MIN] Dang giu buoc on dinh: Az=%+.1f°, El=%+.1f° "
-                "| Chu ky quay tiep theo sau: %02lu:%02lu\n",
-                getAngleDeg1(), getElevationEpsilon(), remainSec / 60,
-                remainSec % 60);
+        };
+
+        if (millis() - lastWindCheckMs >= 250) {
+          lastWindCheckMs = millis();
+          float windRecoverDeg = ParamRegistry.get("WIND_DRIFT_RECOVER_DEG", 2.0f);
+          int32_t azWindCounts = (homedAz && holdHwEnc1Valid) ? (getHwEncoderCount1() - holdHwEnc1Baseline) : 0;
+          float azWindDeg = (float)azWindCounts * getDegPerCount();
+          lastAzWindCounts = azWindCounts;
+          lastAzWindDeg = azWindDeg;
+
+          float driftAz = fabs(azWindDeg);
+          float driftEl = homedEl ? fabs(getAxis2TiltSignedDeg() - holdTargetElTiltDeg) : 0.0f;
+          if (windRecoverDeg > 0.0f && (driftAz >= windRecoverDeg || driftEl >= windRecoverDeg)) {
+            if (holdDriftDetectStartMs == 0) {
+              holdDriftDetectStartMs = millis();
+            } else if (millis() - holdDriftDetectStartMs >= 1500UL) {
+              holdDriftDetectStartMs = 0;
+              applyAzWindComp(azWindCounts, azWindDeg);
+              holdHwEnc1Valid = false;
+              lastAzWindCounts = 0;
+              lastAzWindDeg = 0.0f;
+              trackCyclePhase = TRACK_CYCLE_ADJUSTING;
+              windRecoveryTriggered = true;
+              Serial.printf(
+                  "\n>> [WIND / DISTURBANCE RECOVERY] Phat hien gio/ngoai luc lam lech goc trong luc nghi 15p "
+                  "(dAz=%+.2f°, dEl=%+.2f° >= %.1f°) -> Tu dong phuc hoi ve vi tri chuan!\n",
+                  azWindDeg,
+                  homedEl ? (getAxis2TiltSignedDeg() - holdTargetElTiltDeg) : 0.0f,
+                  windRecoverDeg);
+              requestTelemetryPrint();
+            }
+          } else {
+            holdDriftDetectStartMs = 0;
+          }
+        }
+
+        if (!windRecoveryTriggered) {
+          if (elapsedHold >= holdDuration) {
+            // Hết 15 phút giữ bước -> Bù sai lệch (nếu có 0.45°..1.99° trên Trục 1) rồi kích hoạt chu kỳ điều chỉnh mới
+            int32_t endWindCounts = (homedAz && holdHwEnc1Valid) ? (getHwEncoderCount1() - holdHwEnc1Baseline) : 0;
+            float endWindDeg = (float)endWindCounts * getDegPerCount();
+            applyAzWindComp(endWindCounts, endWindDeg);
+            holdHwEnc1Valid = false;
+            lastAzWindCounts = 0;
+            lastAzWindDeg = 0.0f;
+            holdDriftDetectStartMs = 0;
+            trackCyclePhase = TRACK_CYCLE_ADJUSTING;
+            Serial.println("\n>> [TRACK 15-MIN CYCLE] Da het 15 phut dung im! "
+                           "Bat dau chu ky tinh toan NOAA + Fuzzy-PID (PSO cached) va "
+                           "dieu chinh vi tri moi...");
+            if (!psoHasConverged) {
+              runPsoOptimization();
+            }
+          } else {
+            static unsigned long lastHoldLogMs = 0;
+            if (millis() - lastHoldLogMs >=
+                15000) { // Mỗi 15 giây thông báo 1 lần
+              lastHoldLogMs = millis();
+              unsigned long remainSec = (holdDuration - elapsedHold) / 1000UL;
+              Serial.printf(
+                  ">> [HOLD 15-MIN] Dang giu buoc on dinh: Az=%+.1f°, El=%+.1f° "
+                  "| Chu ky quay tiep theo sau: %02lu:%02lu\n",
+                  getAngleDeg1(), getElevationEpsilon(), remainSec / 60,
+                  remainSec % 60);
+            }
           }
         }
       }
@@ -7733,7 +7866,9 @@ void loop() {
               }
 
               // Phát lệnh điều khiển vị trí
-              stepPositionControl(1, targetAz);
+              if (!m1StallRetryPending) {
+                stepPositionControl(1, targetAz, (m1StallRetryCount > 0) ? AZ_STALL_RETRY_SPEED_HZ : 0);
+              }
               if (!m2StallRetryPending) {
                 stepPositionControl(2, targetEl, (m2StallRetryCount > 0) ? EL_STALL_RETRY_SPEED_HZ : 0);
               }
@@ -7757,7 +7892,7 @@ void loop() {
               bool m2Reached = (fabs(targetEl - curTilt2) <= deadbandDeg) || elHitMin || elHitMax;
 
               // ĐÁNH GIÁ ĐIỀU KIỆN ỔN ĐỊNH CÂN BẰNG:
-              if (m1Reached && m2Reached && motorsStopped && !m2StallRetryPending) {
+              if (m1Reached && m2Reached && motorsStopped && !m1StallRetryPending && !m2StallRetryPending) {
                 if (azSun > 180.0f && getAngleDeg1() >= 45.0f) {
                   lastAfternoonPhi = getAngleDeg1();
                   lastAfternoonEps = getAxis2TiltSignedDeg();
@@ -7773,6 +7908,13 @@ void loop() {
                 } else {
                   trackCyclePhase = TRACK_CYCLE_HOLD;
                   trackHoldStartTimeMs = millis();
+                  holdTargetAzDeg = clampVal(targetAz, 0.0f, safeMaxAz);
+                  holdTargetElTiltDeg = clampVal(targetEl, EL_MIN_SAFE_TILT_DEG, EL_MAX_SAFE_TILT_DEG);
+                  holdDriftDetectStartMs = 0;
+                  holdHwEnc1Baseline = getHwEncoderCount1();
+                  holdHwEnc1Valid = true;
+                  lastAzWindCounts = 0;
+                  lastAzWindDeg = 0.0f;
                   Serial.printf(
                       "\n>> [TRACK STEADY] Da can bang on dinh tai Az=%+.1f°, "
                       "El=%+.1f°! DUNG IM GIU BUOC trong 15 phut...\n",
