@@ -32,7 +32,7 @@
 #include <esp_system.h>
 #include <float.h>
 
-#define CURRENT_FIRMWARE_VERSION "2.3.19"
+#define CURRENT_FIRMWARE_VERSION "2.3.20"
 #define MANUAL_SERIAL_TEST_MODE 0
 
 #include <FastAccelStepper.h>
@@ -587,6 +587,7 @@ inline bool checkMotionAllowed(int axis, int dir) {
 static portMUX_TYPE encMux = portMUX_INITIALIZER_UNLOCKED;
 
 volatile int32_t encoderCount1 = 0;
+volatile int32_t hwEncoderCount1 = 0;
 volatile int32_t encoderCount2 = 0;
 volatile uint32_t rawEdges1A =
     0; // Đếm cạnh xung riêng biệt Pha A Trục 1 (GPIO 6)
@@ -909,12 +910,34 @@ void updateHardwareEncoders() {
 
   portENTER_CRITICAL(&encMux);
   encoderCount1 = calcCount1;
+  int16_t diff1 = hw1 - lastPcntVal1;
+  lastPcntVal1 = hw1;
+  if (invertEncoderDir1)
+    diff1 = -diff1;
+  hwEncoderCount1 += diff1;
+
   int16_t diff2 = hw2 - lastPcntVal2;
   lastPcntVal2 = hw2;
   if (invertEncoderDir2)
     diff2 = -diff2;
   encoderCount2 += diff2;
   portEXIT_CRITICAL(&encMux);
+
+  // Chống tràn bộ đếm phần cứng 16-bit PCNT_UNIT_0 (+/- 32000) cho Encoder 1 đo song song
+  if (abs(hw1) >= 10000) {
+    pcnt_counter_pause(PCNT_UNIT_0);
+    int16_t hw1_final = 0;
+    pcnt_get_counter_value(PCNT_UNIT_0, &hw1_final);
+    pcnt_counter_clear(PCNT_UNIT_0);
+    pcnt_counter_resume(PCNT_UNIT_0);
+    int16_t extra1 = hw1_final - hw1;
+    if (invertEncoderDir1)
+      extra1 = -extra1;
+    portENTER_CRITICAL(&encMux);
+    hwEncoderCount1 += extra1;
+    lastPcntVal1 = 0;
+    portEXIT_CRITICAL(&encMux);
+  }
 
   // Chống tràn bộ đếm phần cứng 16-bit PCNT_UNIT_1 (+/- 32000) khi quay vít me nhiều vòng
   if (abs(hw2) >= 10000) {
@@ -3114,9 +3137,15 @@ void pushTelemetryToFirebase() {
   trk.set("targetEpsilon", liveTargetEpsilon);
   trk.set("error_az_deg", liveTargetPhi - curPhi);
   trk.set("error_el_deg", liveTargetEpsilon - curEpsilon);
+  int32_t hwEnc1Snap = 0;
+  portENTER_CRITICAL(&encMux);
+  hwEnc1Snap = hwEncoderCount1;
+  portEXIT_CRITICAL(&encMux);
+
   trk.set("azEncoder", encoderCount1);
   trk.set("elEncoder", encoderCount2);
   trk.set("encoderPulses", encoderCount1);
+  trk.set("enc1_hw_counts", (long)hwEnc1Snap);
   trk.set("enc1_a", digitalRead(M1_ENC_A_PIN));
   trk.set("enc1_b", digitalRead(M1_ENC_B_PIN));
   trk.set("enc2_a", digitalRead(M2_ENC_A_PIN));
