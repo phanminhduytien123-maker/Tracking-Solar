@@ -32,7 +32,7 @@
 #include <esp_system.h>
 #include <float.h>
 
-#define CURRENT_FIRMWARE_VERSION "2.3.18"
+#define CURRENT_FIRMWARE_VERSION "2.3.19"
 #define MANUAL_SERIAL_TEST_MODE 0
 
 #include <FastAccelStepper.h>
@@ -1986,8 +1986,8 @@ void updateEnergyAndPower() {
     if ((!inaTrackerFound || !inaStaticFound) && (millis() - lastInaRetryMs >= 10000UL)) {
       lastInaRetryMs = millis();
       if (!inaTrackerFound) {
-        const uint8_t trkAddrs[2] = {0x41, 0x44};
-        for (int k = 0; k < 2; k++) {
+        const uint8_t trkAddrs[3] = {0x41, 0x45, 0x44};
+        for (int k = 0; k < 3; k++) {
           Wire.beginTransmission(trkAddrs[k]);
           if (Wire.endTransmission() == 0) {
             inaTracker = INA226(trkAddrs[k], &Wire);
@@ -2230,9 +2230,9 @@ void scanI2CBus() {
         Serial.print("RTC DS3231 [CHIP CHINH]");
       else if (address == 0x57 || address == 0x50)
         Serial.print("EEPROM AT24C32 (tren module RTC)");
-      else if (address == 0x41)
-        Serial.print("INA226 #1 (Tam Xoay Tracker - A0=VCC)");
-      else if (address == 0x40 || address == 0x44)
+      else if (address == 0x41 || address == 0x45 || address == 0x44)
+        Serial.print("INA226 #1 (Tam Xoay Tracker)");
+      else if (address == 0x40)
         Serial.print("INA226 #2 (Tam Co Dinh Static - Mac dinh A0/A1 ho)");
       else
         Serial.print("Thiet bi I2C");
@@ -5584,11 +5584,13 @@ void setup() {
   };
 
   // Khởi tạo 2 cảm biến đo dòng/áp INA226 (Tách địa chỉ cứng, tuyệt đối không cướp 0x40 của Static!)
-  // Tracker (#1): 0x41 (A0=VCC) hoặc fallback 0x44 (A0=SDA)
+  // Tracker (#1): 0x41 (A0=VCC), 0x45 (A0+A1=VCC trên lô mạch mới), hoặc 0x44 (A0=SDA)
   // Static  (#2): 0x40 (mặc định A0/A1 để hở)
   uint8_t foundTrkAddr = 0;
   if (i2cErr41 == 0 || probeI2cAddr(0x41)) {
     foundTrkAddr = 0x41;
+  } else if (probeI2cAddr(0x45)) {
+    foundTrkAddr = 0x45;
   } else if (probeI2cAddr(0x44)) {
     foundTrkAddr = 0x44;
   }
@@ -5604,7 +5606,7 @@ void setup() {
   } else {
     inaTrackerFound = false;
     inaTrackerAddr = 0;
-    Serial.println(">> [INA226 #1 --] Chua tim thay INA226 Tracker (chi quet 0x41, 0x44; giu nguyen 0x40 cho Static)");
+    Serial.println(">> [INA226 #1 --] Chua tim thay INA226 Tracker (chi quet 0x41, 0x45, 0x44; giu nguyen 0x40 cho Static)");
   }
 
   if (i2cErr40 == 0 || probeI2cAddr(0x40)) {
