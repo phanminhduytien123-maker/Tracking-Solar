@@ -31,7 +31,8 @@ const RANGE_OPTIONS = [
   { value: 1, label: 'Hôm nay' },
   { value: 7, label: '7 ngày' },
   { value: 14, label: '14 ngày' },
-  { value: 30, label: '30 ngày' }
+  { value: 30, label: '30 ngày' },
+  { value: 0, label: 'Tất cả' }
 ];
 
 export default function ChartsSection({
@@ -80,7 +81,7 @@ export default function ChartsSection({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [expandedChart]);
 
-  const filteredHistory = history30Days.slice(-historyRange);
+  const filteredHistory = historyRange === 0 ? history30Days : history30Days.slice(-historyRange);
 
   // 1. CẤU HÌNH ĐỒ THỊ CÔNG SUẤT TRONG NGÀY (05:00 - 19:00)
   const intradayLabels = intradayData.map(d => d.time);
@@ -812,7 +813,7 @@ export default function ChartsSection({
         <div className="lab-card p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm sm:text-base font-bold text-zinc-900 dark:text-white">
-              Số liệu đối chứng {history30Days.length >= 28 ? '30 ngày' : `chu kỳ (${history30Days.length} ngày - từ ${history30Days[0]?.date || '01/11'})`}
+              Số liệu đối chứng {`chu kỳ (${history30Days.length} ngày - từ ${history30Days[0]?.date || '01/11'})`}
             </h3>
             <p className="text-xs text-zinc-500 dark:text-slate-400 font-medium mt-0.5">
               Tổng hợp sản lượng điện, điện áp Voc, dòng Isc và nhiệt độ tấm pin
@@ -825,7 +826,7 @@ export default function ChartsSection({
               className="px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-slate-100 bg-zinc-50 dark:bg-slate-800 hover:bg-zinc-100 dark:hover:bg-slate-700 border border-zinc-300 dark:border-slate-600 rounded-sm cursor-pointer transition-colors"
               title="Tải toàn bộ số liệu về máy dạng file CSV"
             >
-              Xuất CSV {history30Days.length >= 28 ? '30 ngày' : `(${history30Days.length} ngày)`}
+              Xuất CSV {`(${history30Days.length} ngày)`}
             </button>
 
             {isAdmin && onOpenDataSettings && (
@@ -845,7 +846,7 @@ export default function ChartsSection({
           {/* KPI 1: Năng lượng */}
           <div className="lab-card p-3.5 flex flex-col justify-between">
             <span className="text-xs font-semibold text-zinc-600 dark:text-slate-300">
-              Tổng năng lượng {history30Days.length >= 28 ? '30 ngày' : `(${history30Days.length} ngày)`}
+              Tổng năng lượng {`(${history30Days.length} ngày)`}
             </span>
             <div className="mt-1 flex items-baseline justify-between">
               <span className="text-lg sm:text-xl font-extrabold text-zinc-900 dark:text-white font-sans tabular-nums tracking-tight">
@@ -955,7 +956,7 @@ export default function ChartsSection({
                 <span className="text-xs font-semibold px-2 py-0.5 bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-300 rounded-sm">
                   {isCorrIntraday
                     ? (selectedIntradayDate || 'Hôm nay')
-                    : (history30Days.length >= 28 ? '30 ngày' : `${history30Days.length} ngày`)}
+                    : `${history30Days.length} ngày`}
                 </span>
               </h3>
               <p className="text-xs text-zinc-500 dark:text-slate-400 font-medium mt-0.5">
@@ -1093,7 +1094,7 @@ export default function ChartsSection({
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-zinc-200 dark:border-slate-800">
             <div>
               <h3 className="text-sm font-bold text-zinc-900 dark:text-white flex items-center gap-2">
-                <span>Bảng số liệu {history30Days.length >= 28 ? '30 ngày' : `(${history30Days.length} ngày)`}</span>
+                <span>Bảng số liệu {`(${history30Days.length} ngày)`}</span>
                 <span className="text-xs font-semibold px-2 py-0.5 bg-zinc-100 dark:bg-slate-800 text-zinc-700 dark:text-slate-300 rounded-sm font-mono">
                   {filteredTableData.length} bản ghi
                 </span>

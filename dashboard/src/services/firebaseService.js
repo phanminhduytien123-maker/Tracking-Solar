@@ -353,7 +353,7 @@ export class FirebaseSolarService {
           localStorage.setItem('solar_custom_history_30d', JSON.stringify(customVal));
         } catch (e) {}
         if (this.latestRawData && this.latestRawData.history) {
-          this.processHistory(this.latestRawData.history, this.latestRawData.tracking, true);
+          this.processHistory(this.latestRawData.history, this.latestRawData.tracking, true, this.latestRawData.static);
         } else if (this.onHistory) {
           const filteredCustom = customVal.filter(item => !item.fullDate || item.fullDate >= '2026-11-01');
           this.onHistory(filteredCustom, null, null);
@@ -411,7 +411,7 @@ export class FirebaseSolarService {
           const mappedTelemetry = this.mapFirebaseToTelemetry(data);
           this.onTelemetry(mappedTelemetry);
           if (data && data.history) {
-            this.processHistory(data.history, data.tracking);
+            this.processHistory(data.history, data.tracking, false, data.static);
           }
         } else {
           this.isConnected = true;
@@ -464,7 +464,7 @@ export class FirebaseSolarService {
    * - Firmware chưa có PID/Fuzzy/PSO -> không hiển thị số, gán has_algo_data = false.
    */
   
-  processHistory(historyData, trackingData = {}, force = false) {
+  processHistory(historyData, trackingData = {}, force = false, staticData = null) {
     if (!historyData || typeof historyData !== 'object') return;
     const keys = Object.keys(historyData);
     const historyCount = keys.length;
@@ -472,7 +472,9 @@ export class FirebaseSolarService {
       const r = historyData[k] || {};
       return `${k}:${r.wh_trk ?? ''}:${r.voc_trk ?? ''}:${r.isc_trk ?? ''}:${r.temp_trk ?? ''}:${r.temp_sta ?? ''}`;
     }).join('|');
-    const historySig = `${historyCount}|${tailSig}`;
+    const liveTrkSig = trackingData?.dailyEnergyWh !== undefined ? Number(trackingData.dailyEnergyWh).toFixed(1) : '';
+    const liveStaSig = staticData?.dailyEnergyWh !== undefined ? Number(staticData.dailyEnergyWh).toFixed(1) : '';
+    const historySig = `${historyCount}|${tailSig}|${liveTrkSig}|${liveStaSig}`;
     if (!force && historySig === this.lastHistorySig && this.hasProcessedHistory) return;
     this.lastHistoryCount = historyCount;
     this.lastHistorySig = historySig;
@@ -500,6 +502,7 @@ export class FirebaseSolarService {
       if (!byDay[dayKey]) {
         byDay[dayKey] = {
           date: dayKey,
+          fullDate: `${d.getFullYear()}-${mm}-${dd}`,
           maxTrk: 0,
           maxSta: 0,
           sumTrk: 0,
@@ -607,9 +610,34 @@ export class FirebaseSolarService {
       }
     });
 
-    // 1. Cập nhật tích lũy 30 ngày (historyList)
+    // 1. Cập nhật tích lũy theo ngày (historyList)
     Object.values(byDay).forEach((dayInfo) => {
-      const idx = dateIndexMap.get(dayInfo.date);
+      let idx = dateIndexMap.get(dayInfo.date);
+      if (idx === undefined && dayInfo.fullDate && dayInfo.fullDate >= '2026-11-01') {
+        idx = historyList.length;
+        historyList.push({
+          date: dayInfo.date,
+          fullDate: dayInfo.fullDate,
+          staticKwh: 0.0,
+          trackingKwh: 0.0,
+          staticWh: 0.0,
+          trackingWh: 0.0,
+          gainPercent: 0.0,
+          diffKwh: 0.0,
+          diffWh: 0.0,
+          voc_trk: 0.0,
+          voc_sta: 0.0,
+          isc_trk: 0.0,
+          isc_sta: 0.0,
+          temp_trk: 0.0,
+          temp_sta: 0.0,
+          sample_count: 0,
+          weather_note: 'Bình thường',
+          severe_invalid: false,
+          invalid_reasons: []
+        });
+        dateIndexMap.set(dayInfo.date, idx);
+      }
       if (idx !== undefined) {
         // Tự động nhận diện định dạng dữ liệu:
         // - Nếu các mẫu ghi là biến thiên công suất/năng lượng 1 phút (maxTrk < 5.0 Wh như ngày 06/11): tính tổng sumTrk
@@ -617,9 +645,15 @@ export class FirebaseSolarService {
         let trkWh = dayInfo.maxTrk < 5.0 ? dayInfo.sumTrk : dayInfo.maxTrk;
         let staWh = dayInfo.maxSta < 5.0 ? dayInfo.sumSta : dayInfo.maxSta;
 
-        if (dayInfo.date === todayStr && trackingData && trackingData.dailyEnergyWh) {
-          const liveTrkWh = Number(trackingData.dailyEnergyWh || 0);
-          if (liveTrkWh > trkWh) trkWh = liveTrkWh;
+        if (dayInfo.date === todayStr) {
+          if (trackingData && trackingData.dailyEnergyWh) {
+            const liveTrkWh = Number(trackingData.dailyEnergyWh || 0);
+            if (liveTrkWh > trkWh) trkWh = liveTrkWh;
+          }
+          if (staticData && staticData.dailyEnergyWh) {
+            const liveStaWh = Number(staticData.dailyEnergyWh || 0);
+            if (liveStaWh > staWh) staWh = liveStaWh;
+          }
         }
 
         trkWh = parseFloat(trkWh.toFixed(1));
@@ -772,7 +806,7 @@ export class FirebaseSolarService {
         return false;
       }
       return true;
-    });
+    }).sort((a, b) => String(a.fullDate || '').localeCompare(String(b.fullDate || '')));
 
     if (this.onHistory) {
       this.onHistory(historyList, allIntradayProfiles, availableDates);

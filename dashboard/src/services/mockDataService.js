@@ -1,64 +1,54 @@
 // Mock Data Generator for Dual-Axis ĐỒ ÁN TỐT NGHIỆP: TRACKING SOLAR (Fuzzy-PID & PSO)
 
-export function generate30DaysHistory() {
-  const history = [];
+function getExperimentDatesList() {
+  const dates = [];
   const today = new Date();
-  const currentDay = today.getDate();
-  const currentMonth = today.getMonth(); // 10 is November in JS (0-indexed)
-  const currentYear = today.getFullYear();
-
-  // Bắt đầu từ 01/11/2026, ngày nào thì hiện thêm ngày đó
-  const daysCount = (currentYear === 2026 && currentMonth === 10)
-    ? Math.max(1, currentDay)
-    : (currentMonth > 10 ? 30 : Math.max(1, currentDay));
-
-  for (let dNum = 1; dNum <= daysCount; dNum++) {
-    const d = new Date(2026, 10, dNum);
-    const dateStr = `${d.getDate().toString().padStart(2, '0')}/${(d.getMonth() + 1).toString().padStart(2, '0')}`;
-    const fullDate = `2026-11-${d.getDate().toString().padStart(2, '0')}`;
-
-    history.push({
-      date: dateStr,
-      fullDate: fullDate,
-      staticKwh: 0.0,
-      trackingKwh: 0.0,
-      staticWh: 0.0,
-      trackingWh: 0.0,
-      gainPercent: 0.0,
-      diffKwh: 0.0,
-      diffWh: 0.0,
-      voc_trk: 0.0,
-      voc_sta: 0.0,
-      isc_trk: 0.0,
-      isc_sta: 0.0,
-      temp_trk: 0.0,
-      temp_sta: 0.0,
-      sample_count: 0,
-      weather_note: 'Bình thường',
-      severe_invalid: false,
-      invalid_reasons: []
-    });
+  const startDate = new Date(2026, 10, 1); // 01/11/2026
+  const endDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if (endDate < startDate) {
+    endDate.setTime(startDate.getTime());
   }
-  return history;
+  const cur = new Date(startDate.getTime());
+  while (cur <= endDate) {
+    const dd = cur.getDate().toString().padStart(2, '0');
+    const mm = (cur.getMonth() + 1).toString().padStart(2, '0');
+    const yyyy = cur.getFullYear();
+    dates.push({
+      dNum: dates.length + 1,
+      dateStr: `${dd}/${mm}`,
+      fullDate: `${yyyy}-${mm}-${dd}`
+    });
+    cur.setDate(cur.getDate() + 1);
+  }
+  return dates;
+}
+
+export function generate30DaysHistory() {
+  return getExperimentDatesList().map(({ dateStr, fullDate }) => ({
+    date: dateStr,
+    fullDate,
+    staticKwh: 0.0,
+    trackingKwh: 0.0,
+    staticWh: 0.0,
+    trackingWh: 0.0,
+    gainPercent: 0.0,
+    diffKwh: 0.0,
+    diffWh: 0.0,
+    voc_trk: 0.0,
+    voc_sta: 0.0,
+    isc_trk: 0.0,
+    isc_sta: 0.0,
+    temp_trk: 0.0,
+    temp_sta: 0.0,
+    sample_count: 0,
+    weather_note: 'Bình thường',
+    severe_invalid: false,
+    invalid_reasons: []
+  }));
 }
 
 export function generateRealistic30DaysDataset() {
-  const history = [];
-  const today = new Date();
-  const currentDay = today.getDate();
-  const currentMonth = today.getMonth(); // 10 is November in JS (0-indexed)
-  const currentYear = today.getFullYear();
-
-  // Bắt đầu từ 01/11/2026, ngày nào thì hiện thêm ngày đó
-  const daysCount = (currentYear === 2026 && currentMonth === 10)
-    ? Math.max(1, currentDay)
-    : (currentMonth > 10 ? 30 : Math.max(1, currentDay));
-
-  for (let dNum = 1; dNum <= daysCount; dNum++) {
-    const d = new Date(2026, 10, dNum);
-    const dateStr = `${d.getDate().toString().padStart(2, '0')}/${(d.getMonth() + 1).toString().padStart(2, '0')}`;
-    const fullDate = `2026-11-${d.getDate().toString().padStart(2, '0')}`;
-
+  return getExperimentDatesList().map(({ dNum, dateStr, fullDate }) => {
     const daySeed = (dNum * 7 + 13) % 10;
     let weatherType = 'Nắng tốt';
     let baseWhTrk = 55.4;
@@ -98,7 +88,7 @@ export function generateRealistic30DaysDataset() {
     const diffWh = parseFloat((trkWh - staWh).toFixed(1));
     const gain = staWh > 0 ? parseFloat((((trkWh / (1.018 * staWh)) - 1) * 100).toFixed(1)) : 0;
 
-    history.push({
+    return {
       date: dateStr,
       fullDate: fullDate,
       staticKwh: parseFloat((staWh / 1000).toFixed(3)),
@@ -118,9 +108,8 @@ export function generateRealistic30DaysDataset() {
       weather_note: weatherType,
       severe_invalid: false,
       invalid_reasons: []
-    });
-  }
-  return history;
+    };
+  });
 }
 
 export function generateIntradayProfile() {

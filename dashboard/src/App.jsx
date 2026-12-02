@@ -268,17 +268,20 @@ export default function App() {
   });
   const [intradayData, setIntradayData] = useState(() => generateIntradayProfile());
   const [history30Days, setHistory30Days] = useState(() => {
+    const baseHistory = generate30DaysHistory();
     const saved = localStorage.getItem('solar_custom_history_30d');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          // Xóa bỏ hoàn toàn các ngày tháng 10, chỉ giữ từ 01/11 trở đi
+          // Xóa bỏ hoàn toàn các ngày tháng 10, giữ từ 01/11 trở đi (bao gồm tháng 12+)
           const filtered = parsed.filter((item) => {
             if (!item) return false;
             if (item.fullDate) return item.fullDate >= '2026-11-01';
             const parts = (item.date || '').split('/');
-            return parts.length === 2 && parseInt(parts[1], 10) === 11 && parseInt(parts[0], 10) >= 1;
+            const d = parseInt(parts[0], 10);
+            const m = parseInt(parts[1], 10);
+            return parts.length === 2 && ((m === 11 && d >= 1) || m > 11);
           });
           // Bảo vệ ngày 09/11 nếu bị lưu nhầm mức thấp hoặc 0 Wh
           const d09 = filtered.find(d => d.date === '09/11');
@@ -299,13 +302,17 @@ export default function App() {
             d09.weather_note = 'Nắng gián đoạn';
           }
           if (filtered.length > 0) {
-            localStorage.setItem('solar_custom_history_30d', JSON.stringify(filtered));
-            return filtered;
+            const savedMap = new Map(filtered.map(item => [item.date, item]));
+            const mergedInit = baseHistory.map(baseItem => (
+              savedMap.has(baseItem.date) ? { ...baseItem, ...savedMap.get(baseItem.date) } : baseItem
+            ));
+            localStorage.setItem('solar_custom_history_30d', JSON.stringify(mergedInit));
+            return mergedInit;
           }
         }
       } catch (e) { }
     }
-    return generate30DaysHistory();
+    return baseHistory;
   });
   const [targetEditDate, setTargetEditDate] = useState(null);
 
@@ -600,12 +607,14 @@ export default function App() {
                   return item;
                 });
 
-                // Lọc bỏ sạch sẽ các ngày tháng 10, chỉ giữ từ 01/11 tới ngày mới nhất
+                // Lọc bỏ sạch sẽ các ngày tháng 10, giữ từ 01/11 tới ngày mới nhất (bao gồm tháng 12+)
                 merged = merged.filter((item) => {
                   if (!item) return false;
                   if (item.fullDate) return item.fullDate >= '2026-11-01';
                   const parts = (item.date || '').split('/');
-                  return parts.length === 2 && parseInt(parts[1], 10) === 11 && parseInt(parts[0], 10) >= 1;
+                  const d = parseInt(parts[0], 10);
+                  const m = parseInt(parts[1], 10);
+                  return parts.length === 2 && ((m === 11 && d >= 1) || m > 11);
                 });
 
                 const lastIdx = merged.length - 1;
