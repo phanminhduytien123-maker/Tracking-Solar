@@ -1372,6 +1372,9 @@ export default function CompactInteractiveTwin({
     addVSlotBar(frameGroup, barT, barT, 2.04, -2.05 - 0.18, frameY, 0);
     addVSlotBar(frameGroup, barT, barT, 2.04, -2.05 + 0.18, frameY, 0);
     addVSlotBar(frameGroup, barT, barT, 2.04, 2.15, frameY, 0);
+    // 2 thanh ray nhôm mảnh dưới đáy hộp điện dùng để treo cụm Nguồn tổ ong 12V cách sàn
+    addVSlotBar(frameGroup, 0.08, 0.08, 2.04, -0.13, frameY, 0);
+    addVSlotBar(frameGroup, 0.08, 0.08, 2.04, 0.69, frameY, 0);
 
     const legCoords = [
       [-3.14, 1.08], [-3.14, -1.08],
@@ -1826,6 +1829,27 @@ export default function CompactInteractiveTwin({
     boxFloor.position.set(0, wallT / 2, 0);
     boxGroup.add(boxFloor);
 
+    // 1 lỗ đi dây duy nhất dưới đáy hộp kèm gioăng cao su & ống chụp gom cáp (lệch trái tránh va chạm nguồn tổ ong)
+    const holeLocalX = -0.44;
+    const holeLocalZ = 0.0;
+    const cableHoleInner = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.088, 0.088, 0.052, 24),
+      new THREE.MeshBasicMaterial({ color: 0x05070a })
+    );
+    cableHoleInner.position.set(holeLocalX, 0.022, holeLocalZ);
+    const cableGrommet = new THREE.Mesh(
+      new THREE.TorusGeometry(0.095, 0.020, 12, 28),
+      matteBlackPrintMat
+    );
+    cableGrommet.rotation.x = Math.PI / 2;
+    cableGrommet.position.set(holeLocalX, -0.004, holeLocalZ);
+    const cableSleeve = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.082, 0.092, 0.08, 20),
+      matteBlackPrintMat
+    );
+    cableSleeve.position.set(holeLocalX, -0.042, holeLocalZ);
+    boxGroup.add(cableHoleInner, cableGrommet, cableSleeve);
+
     const wallFront = new THREE.Mesh(new RoundedBoxGeometry(boxW, boxH, wallT, 2, 0.01), boxWallMat);
     wallFront.position.set(0, boxH / 2, boxD / 2 - wallT / 2);
     wallFront.castShadow = true;
@@ -1871,40 +1895,40 @@ export default function CompactInteractiveTwin({
       boxGroup.add(latchBase, latchClip);
     });
 
-    // 2 Ăng-ten Wi-Fi SMA màu đen của ESP1 & ESP2 ở cạnh hông sau (-Z)
+    // 2 Ăng-ten Wi-Fi SMA màu đen của ESP1 & ESP2 đặt ở mặt trước (+Z)
     [
       { x: -0.34, tiltZ: 0.24 },
       { x: 0.34, tiltZ: -0.24 }
     ].forEach(({ x, tiltZ }) => {
       const smaNut = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.05, 6), brassMat);
       smaNut.rotation.x = Math.PI / 2;
-      smaNut.position.set(x, boxH * 0.62, -boxD / 2 - 0.02);
+      smaNut.position.set(x, boxH * 0.62, boxD / 2 + 0.02);
       boxGroup.add(smaNut);
 
       const antKnuckle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.085, 16), matteBlackPrintMat);
       antKnuckle.rotation.x = Math.PI / 2;
-      antKnuckle.position.set(x, boxH * 0.62, -boxD / 2 - 0.052);
+      antKnuckle.position.set(x, boxH * 0.62, boxD / 2 + 0.052);
       boxGroup.add(antKnuckle);
 
       const antWhip = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.030, 0.62, 16), matteBlackPrintMat);
-      antWhip.position.set(x - Math.sin(tiltZ) * 0.28, boxH * 0.62 + 0.28, -boxD / 2 - 0.082);
+      antWhip.position.set(x - Math.sin(tiltZ) * 0.28, boxH * 0.62 + 0.28, boxD / 2 + 0.082);
       antWhip.rotation.z = tiltZ;
-      antWhip.rotation.x = -0.12;
+      antWhip.rotation.x = 0.12;
       antWhip.castShadow = true;
       boxGroup.add(antWhip);
     });
 
-    // Nút nhấn nguồn kim loại có vòng LED màu xanh lá phát sáng ở mặt trước (+Z)
+    // Nút nhấn nguồn kim loại có vòng LED màu xanh lá phát sáng đặt ở mặt sau (-Z)
     const btnPosX = -0.38;
     const btnPosY = boxH * 0.34;
     const btnOuter = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.080, 0.036, 24), aluFrameMat);
     btnOuter.rotation.x = Math.PI / 2;
-    btnOuter.position.set(btnPosX, btnPosY, boxD / 2 + 0.012);
+    btnOuter.position.set(btnPosX, btnPosY, -boxD / 2 - 0.012);
     const btnCap = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.042, 24), aluFrameMat);
     btnCap.rotation.x = Math.PI / 2;
-    btnCap.position.set(btnPosX, btnPosY, boxD / 2 + 0.016);
+    btnCap.position.set(btnPosX, btnPosY, -boxD / 2 - 0.016);
     const btnLedRing = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.012, 12, 32), greenRingLedMat);
-    btnLedRing.position.set(btnPosX, btnPosY, boxD / 2 + 0.032);
+    btnLedRing.position.set(btnPosX, btnPosY, -boxD / 2 - 0.032);
     boxGroup.add(btnOuter, btnCap, btnLedRing);
 
     // -------------------------------------------------------------------------
@@ -2179,7 +2203,9 @@ export default function CompactInteractiveTwin({
     });
 
     const psuGroup = new THREE.Group();
-    psuGroup.position.set(0.08, 0.02, 0.05);
+    // Xoay nguồn tổ ong 90 độ (-Math.PI / 2) để đầu domino hướng ra trước (+Z) và treo lơ lửng khỏi mặt đất (y = 0.14)
+    psuGroup.position.set(0.28, 0.14, 0.05);
+    psuGroup.rotation.y = -Math.PI / 2;
     scene.add(psuGroup);
 
     // Vỏ kim loại đục lỗ tổ ong của Nguồn 12V
@@ -2191,6 +2217,22 @@ export default function CompactInteractiveTwin({
     psuBody.castShadow = true;
     psuBody.receiveShadow = true;
     psuGroup.add(psuBody);
+
+    // 4 tai bát chữ L bằng nhôm treo thân nguồn tổ ong lên 2 thanh ray dưới khung nhôm (cách sàn y=0)
+    [-0.35, 0.25].forEach((bx) => {
+      [-1, 1].forEach((side) => {
+        const bracketVert = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.13, 0.018), aluFrameMat);
+        bracketVert.position.set(bx, 0.155, side * 0.349);
+        const bracketTop = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.018, 0.095), aluFrameMat);
+        bracketTop.position.set(bx, 0.212, side * 0.388);
+        const sideBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.026, 10), chromeSteelMat);
+        sideBolt.rotation.x = Math.PI / 2;
+        sideBolt.position.set(bx, 0.135, side * 0.355);
+        const topBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.026, 10), chromeSteelMat);
+        topBolt.position.set(bx, 0.222, side * 0.41);
+        psuGroup.add(bracketVert, bracketTop, sideBolt, topBolt);
+      });
+    });
 
     // Dãy domino đấu dây (Screw Terminal Block) ở đầu nguồn tổ ong + Đèn LED báo nguồn xanh lá
     const psuTermBase = new THREE.Mesh(
@@ -2213,7 +2255,7 @@ export default function CompactInteractiveTwin({
       new THREE.SphereGeometry(0.018, 12, 12),
       new THREE.MeshBasicMaterial({ color: 0x22c55e })
     );
-    psuLed.position.set(0.45, 0.225, 0.24);
+    psuLed.position.set(0.615, 0.10, -0.25);
     psuGroup.add(psuLed);
 
     // Cụm Bình Ắc quy 12V đặt dọc (xoay 90 độ) bên cạnh/dưới tủ điện để nhận dòng sạc từ mạch sạc PWM
@@ -2373,13 +2415,20 @@ export default function CompactInteractiveTwin({
       anemometerRotorGroup.add(armGroup);
     }
 
-    // 5. Dây cáp tín hiệu màu đen chạy dọc thân cột xuống tủ điện điều khiển
+    // 5. Dây cáp tín hiệu màu đen chạy dọc thân cột xuống gầm, vòng sau PSU vào đúng 1 lỗ đáy hộp
+    const cableHoleX = -0.36;
+    const cableHoleY = frameY + 0.04;
+    const cableHoleZ = 0.05;
+    const anemoHoleLocalX = cableHoleX - anemoX;
+    const anemoHoleLocalZ = cableHoleZ - anemoZ;
+
     const anemoWirePoints = [
       new THREE.Vector3(0, sensorBodyY - 0.04, 0.04),
       new THREE.Vector3(0, frameY + 0.25, 0.04),
-      new THREE.Vector3(0, frameY + 0.06, 0.04),
-      new THREE.Vector3(-0.45, frameY + 0.04, 0.12),
-      new THREE.Vector3(-0.85, frameY + 0.12, 0.35)
+      new THREE.Vector3(0, frameY - 0.08, 0.04),
+      new THREE.Vector3(anemoHoleLocalX + 0.11, frameY - 0.12, 0.06),
+      new THREE.Vector3(anemoHoleLocalX, cableHoleY - 0.05, anemoHoleLocalZ),
+      new THREE.Vector3(anemoHoleLocalX, cableHoleY + 0.15, anemoHoleLocalZ)
     ];
     const anemoWireCurve = new THREE.CatmullRomCurve3(anemoWirePoints);
     const anemoWireTube = new THREE.Mesh(
@@ -2425,16 +2474,17 @@ export default function CompactInteractiveTwin({
       });
     };
 
-    // --- A. ĐƯỜNG NĂNG LƯỢNG MẶT TRỜI (CƯỜNG ĐỘ PHỤ THUỘC CÔNG SUẤT INA226, BAN ĐÊM = 0W SẼ TẮT) ---
-    // A1. Năng lượng DC từ Tấm pin Tracker (2 dây Dương Đỏ + / Âm Đen -) -> Cảm biến INA226 (#1) trong tủ điện
+    // --- A. ĐƯỜNG NĂNG LƯỢNG MẶT TRỜI (TOÀN BỘ DÂY ĐI QUA 1 LỖ DUY NHẤT BÊN DƯỚI HỘP) ---
+    // A1. Năng lượng DC từ Tấm pin Tracker (2 dây Dương Đỏ + / Âm Đen -) -> qua lỗ đáy hộp tới INA226 (#1)
     createAnimatedFlowPath(
       scene,
       [
         new THREE.Vector3(-2.05, frameY + 1.85, -0.05),
         new THREE.Vector3(-1.95, frameY + 1.15, -0.08),
         new THREE.Vector3(-1.75, frameY + 0.35, -0.18),
-        new THREE.Vector3(-1.25, frameY + 0.12, -0.25),
-        new THREE.Vector3(-0.40, frameY + 0.20, 0.10) // Dây (+) tới INA226 Tracker
+        new THREE.Vector3(-1.15, frameY - 0.08, -0.22),
+        new THREE.Vector3(cableHoleX - 0.03, cableHoleY - 0.06, cableHoleZ - 0.02),
+        new THREE.Vector3(cableHoleX - 0.03, cableHoleY + 0.16, cableHoleZ - 0.02)
       ],
       0xb91c1c, // Dây Dương (+) màu đỏ
       0x38bdf8,
@@ -2447,8 +2497,9 @@ export default function CompactInteractiveTwin({
     createAnimatedFlowPath(
       scene,
       [
-        new THREE.Vector3(-0.40, frameY + 0.18, 0.06), // Dây Âm (-) từ mass tủ điện về Tấm Tracker
-        new THREE.Vector3(-1.25, frameY + 0.10, -0.28),
+        new THREE.Vector3(cableHoleX - 0.05, cableHoleY + 0.16, cableHoleZ - 0.04),
+        new THREE.Vector3(cableHoleX - 0.05, cableHoleY - 0.06, cableHoleZ - 0.04),
+        new THREE.Vector3(-1.15, frameY - 0.10, -0.25),
         new THREE.Vector3(-1.75, frameY + 0.33, -0.21),
         new THREE.Vector3(-1.95, frameY + 1.13, -0.11),
         new THREE.Vector3(-2.05, frameY + 1.83, -0.08)
@@ -2461,15 +2512,16 @@ export default function CompactInteractiveTwin({
       'solar_tracker'
     );
 
-    // A2. Năng lượng DC từ Tấm pin Cố định (2 dây Dương Đỏ + / Âm Đen -) -> Cảm biến INA226 (#2) trong tủ điện
+    // A2. Năng lượng DC từ Tấm pin Cố định (2 dây Dương Đỏ + / Âm Đen -) -> vòng sau nguồn treo, lên qua lỗ đáy hộp tới INA226 (#2)
     createAnimatedFlowPath(
       scene,
       [
         new THREE.Vector3(2.15, frameY + 1.65, -0.05),
         new THREE.Vector3(2.08, frameY + 0.45, -0.08),
-        new THREE.Vector3(1.45, frameY + 0.12, -0.12),
-        new THREE.Vector3(0.78, frameY + 0.22, -0.14),
-        new THREE.Vector3(-0.24, frameY + 0.20, 0.10) // Dây (+) tới INA226 Static
+        new THREE.Vector3(1.45, frameY - 0.06, -0.68),
+        new THREE.Vector3(-0.22, frameY - 0.10, -0.70),
+        new THREE.Vector3(cableHoleX + 0.03, cableHoleY - 0.05, cableHoleZ - 0.03),
+        new THREE.Vector3(cableHoleX + 0.03, cableHoleY + 0.16, cableHoleZ - 0.03)
       ],
       0xb91c1c, // Dây Dương (+) màu đỏ
       0xfbbf24,
@@ -2482,9 +2534,10 @@ export default function CompactInteractiveTwin({
     createAnimatedFlowPath(
       scene,
       [
-        new THREE.Vector3(-0.24, frameY + 0.18, 0.06), // Dây Âm (-) từ mass tủ điện về Tấm Cố định
-        new THREE.Vector3(0.78, frameY + 0.20, -0.17),
-        new THREE.Vector3(1.45, frameY + 0.10, -0.15),
+        new THREE.Vector3(cableHoleX + 0.05, cableHoleY + 0.16, cableHoleZ - 0.04),
+        new THREE.Vector3(cableHoleX + 0.05, cableHoleY - 0.05, cableHoleZ - 0.04),
+        new THREE.Vector3(-0.22, frameY - 0.12, -0.74),
+        new THREE.Vector3(1.45, frameY - 0.08, -0.72),
         new THREE.Vector3(2.08, frameY + 0.43, -0.11),
         new THREE.Vector3(2.15, frameY + 1.63, -0.08)
       ],
@@ -2527,14 +2580,15 @@ export default function CompactInteractiveTwin({
       'solar_static'
     );
 
-    // A4. Mạch kín 2 dây (Dương Đỏ + và Âm Đen -) giữa Mạch sạc Solar PWM và Bình Ắc quy 12V:
-    // - Ban ngày (INA226 > 0.05W): Mạch PWM nạp điện ra Cọc (+) Ắc quy và khép mạch qua Cọc (-)
-    // - Ban đêm (INA226 = 0W): Cọc (+) Ắc quy cấp điện ngược vào Mạch PWM để nuôi hệ thống ESP32 & Driver, khép mạch về Cọc (-)
+    // A4. Mạch kín 2 dây (Dương Đỏ + và Âm Đen -) giữa Mạch sạc Solar PWM (qua 1 lỗ đáy hộp) và Bình Ắc quy 12V:
     createAnimatedFlowPath(
       scene,
       [
-        new THREE.Vector3(0.08, frameY + 0.36, -0.26), // Cổng BATT (+) của mạch sạc Solar PWM
-        new THREE.Vector3(0.88, frameY + 0.30, -0.22),
+        new THREE.Vector3(cableHoleX + 0.02, cableHoleY + 0.16, cableHoleZ - 0.05),
+        new THREE.Vector3(cableHoleX + 0.02, cableHoleY - 0.08, cableHoleZ - 0.05),
+        new THREE.Vector3(-0.25, frameY - 0.12, -0.66),
+        new THREE.Vector3(0.88, frameY - 0.08, -0.64),
+        new THREE.Vector3(1.18, frameY + 0.08, -0.38),
         new THREE.Vector3(1.66, 0.56, -0.21)           // Cọc Dương (+) màu đỏ của Bình Ắc quy 12V
       ],
       0xdc2626, // Dây Dương (+) màu đỏ
@@ -2549,8 +2603,10 @@ export default function CompactInteractiveTwin({
       scene,
       [
         new THREE.Vector3(1.66, 0.56, -0.69),          // Cọc Âm (-) màu đen của Bình Ắc quy 12V
-        new THREE.Vector3(0.88, frameY + 0.28, -0.62),
-        new THREE.Vector3(0.16, frameY + 0.34, -0.32)  // Cổng BATT (-) / GND của mạch sạc Solar PWM
+        new THREE.Vector3(0.88, frameY - 0.10, -0.70),
+        new THREE.Vector3(-0.28, frameY - 0.14, -0.72),
+        new THREE.Vector3(cableHoleX + 0.04, cableHoleY - 0.08, cableHoleZ - 0.04),
+        new THREE.Vector3(cableHoleX + 0.04, cableHoleY + 0.16, cableHoleZ - 0.04)
       ],
       0x18181b, // Dây Âm (-) màu đen nối vào cọc đen ắc quy
       0x38bdf8,
@@ -2560,14 +2616,16 @@ export default function CompactInteractiveTwin({
       'battery_neg'
     );
 
-    // --- B. TƯƠNG TÁC NỘI BỘ TRONG TỦ ĐIỆN & NGUỒN TỔ ONG 12V DƯỚI HỘP ĐIỆN ---
-    // B0. Mạch 2 dây (Dương Đỏ V+ và Âm Đen V-) từ Nguồn Tổ Ong 12V dưới gầm -> Cấp lên hộp điện (nuôi Driver & Hệ thống)
+    // --- B. TƯƠNG TÁC NỘI BỘ TRONG TỦ ĐIỆN & NGUỒN TỔ ONG 12V TREO DƯỚI GẦM ---
+    // B0. Mạch 2 dây (V+ đỏ và V- đen) từ domino mặt trước Nguồn Tổ Ong 12V xoay 90° -> qua 1 lỗ đáy hộp lên Driver & Hệ thống
     createAnimatedFlowPath(
       scene,
       [
-        new THREE.Vector3(0.62, 0.19, 0.16),            // Cọc V+ trên domino Nguồn tổ ong 12V
-        new THREE.Vector3(0.68, frameY + 0.02, 0.22),
-        new THREE.Vector3(0.42, frameY + 0.28, 0.22)    // Lên cụm Driver & mạch nguồn trong hộp điện
+        new THREE.Vector3(0.13, 0.24, 0.64),            // Cọc V+ trên domino Nguồn tổ ong (đã xoay 90° hướng +Z)
+        new THREE.Vector3(0.05, 0.22, 0.72),
+        new THREE.Vector3(-0.28, 0.22, 0.48),
+        new THREE.Vector3(cableHoleX + 0.03, cableHoleY - 0.05, cableHoleZ + 0.04),
+        new THREE.Vector3(cableHoleX + 0.03, cableHoleY + 0.18, cableHoleZ + 0.04)
       ],
       0xdc2626, // Dây Dương (+) màu đỏ từ nguồn tổ ong 12V
       0xf43f5e,
@@ -2580,9 +2638,11 @@ export default function CompactInteractiveTwin({
     createAnimatedFlowPath(
       scene,
       [
-        new THREE.Vector3(0.42, frameY + 0.26, 0.14),   // Từ mass chung trong hộp điện
-        new THREE.Vector3(0.68, frameY + 0.01, 0.08),
-        new THREE.Vector3(0.62, 0.19, 0.04)             // Về cọc V- (COM) trên domino Nguồn tổ ong 12V
+        new THREE.Vector3(cableHoleX + 0.05, cableHoleY + 0.18, cableHoleZ + 0.02),
+        new THREE.Vector3(cableHoleX + 0.05, cableHoleY - 0.05, cableHoleZ + 0.02),
+        new THREE.Vector3(-0.24, 0.20, 0.52),
+        new THREE.Vector3(0.10, 0.20, 0.74),
+        new THREE.Vector3(0.205, 0.24, 0.64)            // Về cọc V- (COM) trên domino Nguồn tổ ong 12V
       ],
       0x18181b, // Dây Âm (-) màu đen về nguồn tổ ong 12V
       0x38bdf8,
@@ -2642,14 +2702,15 @@ export default function CompactInteractiveTwin({
       'motor_drive'
     );
 
-    // --- C. ĐƯỜNG CẤP XUNG ĐỘNG CƠ & PHẢN HỒI ENCODER / CÔNG TẮC HÀNH TRÌNH NGOÀI CƠ KHÍ ---
-    // C1. Từ Driver trong tủ điện -> Động cơ bước NEMA 17 Trục 1 (Phương vị) & Trục 2 (Độ ngửa)
+    // --- C. ĐƯỜNG CẤP XUNG ĐỘNG CƠ & PHẢN HỒI ENCODER / CÔNG TẮC HÀNH TRÌNH (ĐỀU QUA 1 LỖ ĐÁY HỘP) ---
+    // C1. Từ Driver trong tủ điện (chui qua lỗ đáy hộp) -> Động cơ bước NEMA 17 Trục 1 (Phương vị) & Trục 2 (Độ ngửa)
     createAnimatedFlowPath(
       scene,
       [
-        new THREE.Vector3(0.32, frameY + 0.35, 0.18), // Từ cụm Driver trong tủ điện
-        new THREE.Vector3(-0.68, frameY + 0.18, 0.16),
-        new THREE.Vector3(-1.45, frameY + 0.10, 0.35),
+        new THREE.Vector3(cableHoleX - 0.02, cableHoleY + 0.18, cableHoleZ + 0.04),
+        new THREE.Vector3(cableHoleX - 0.02, cableHoleY - 0.05, cableHoleZ + 0.04),
+        new THREE.Vector3(-0.85, frameY - 0.04, 0.22),
+        new THREE.Vector3(-1.45, frameY + 0.06, 0.35),
         new THREE.Vector3(-2.05, frameY + 0.12, 0.58) // Tới Motor NEMA 17 Trục 1
       ],
       0x1e293b,
@@ -2663,6 +2724,9 @@ export default function CompactInteractiveTwin({
     createAnimatedFlowPath(
       scene,
       [
+        new THREE.Vector3(cableHoleX - 0.04, cableHoleY + 0.18, cableHoleZ + 0.05),
+        new THREE.Vector3(cableHoleX - 0.04, cableHoleY - 0.05, cableHoleZ + 0.05),
+        new THREE.Vector3(-0.92, frameY - 0.04, 0.24),
         new THREE.Vector3(-1.45, frameY + 0.10, 0.35),
         new THREE.Vector3(-1.90, frameY + 0.42, 0.16),
         new THREE.Vector3(-2.12, frameY + 0.72, 0.02) // Lên cụm động cơ/hộp số Trục 2 trong vỏ đen
@@ -2675,14 +2739,15 @@ export default function CompactInteractiveTwin({
       'motor_drive'
     );
 
-    // C2. Phản hồi xung từ Encoder 1 & Encoder 2 -> Quay về ESP32-S3 trong tủ điện
+    // C2. Phản hồi xung từ Encoder 1 & Encoder 2 -> Chui qua lỗ đáy hộp về ESP32-S3
     createAnimatedFlowPath(
       scene,
       [
         new THREE.Vector3(-2.05, frameY + 0.12, -0.56), // Từ Encoder 1 (đầu kia thanh đỡ dọc)
-        new THREE.Vector3(-1.55, frameY + 0.10, -0.42),
-        new THREE.Vector3(-0.85, frameY + 0.15, -0.12),
-        new THREE.Vector3(-0.14, frameY + 0.24, 0.28) // Về chân ngắt ESP32-S3
+        new THREE.Vector3(-1.55, frameY + 0.04, -0.42),
+        new THREE.Vector3(-0.85, frameY - 0.06, -0.12),
+        new THREE.Vector3(cableHoleX, cableHoleY - 0.06, cableHoleZ - 0.01),
+        new THREE.Vector3(cableHoleX, cableHoleY + 0.18, cableHoleZ - 0.01)
       ],
       0x0f172a,
       0xa855f7, // Tím sáng cho xung phản hồi Encoder
@@ -2696,9 +2761,10 @@ export default function CompactInteractiveTwin({
       scene,
       [
         new THREE.Vector3(-2.31, frameY + 0.44, 0.02), // Từ cụm Encoder 2 đồng trục dưới hộp giảm tốc
-        new THREE.Vector3(-1.75, frameY + 0.32, -0.12),
-        new THREE.Vector3(-0.85, frameY + 0.15, -0.12),
-        new THREE.Vector3(-0.14, frameY + 0.24, 0.28) // Về chân ngắt ESP32-S3
+        new THREE.Vector3(-1.75, frameY + 0.24, -0.12),
+        new THREE.Vector3(-0.85, frameY - 0.06, -0.10),
+        new THREE.Vector3(cableHoleX + 0.01, cableHoleY - 0.06, cableHoleZ - 0.02),
+        new THREE.Vector3(cableHoleX + 0.01, cableHoleY + 0.18, cableHoleZ - 0.02)
       ],
       0x0f172a,
       0xa855f7,
@@ -2708,14 +2774,16 @@ export default function CompactInteractiveTwin({
       'feedback_encoder'
     );
 
-    // C3. Tín hiệu từ Công tắc hành trình (SW1, SW2) & 4 Cảm biến ánh sáng TEMT6000 -> Về ESP32-S3
+    // C3. Tín hiệu từ Công tắc hành trình (SW1, SW2) & 4 Cảm biến ánh sáng TEMT6000 -> Qua lỗ đáy hộp về ESP32-S3
     createAnimatedFlowPath(
       scene,
       [
         new THREE.Vector3(-1.89, frameY + 0.16, -0.42), // Từ Công tắc hành trình SW1
         new THREE.Vector3(-2.31, frameY + 1.98, 0.08),  // Qua Công tắc hành trình SW2 trên đỉnh vít me
-        new THREE.Vector3(-1.35, frameY + 0.35, 0.22),
-        new THREE.Vector3(-0.14, frameY + 0.23, 0.31)   // Về ESP32-S3
+        new THREE.Vector3(-1.35, frameY + 0.24, 0.20),
+        new THREE.Vector3(-0.82, frameY - 0.05, 0.12),
+        new THREE.Vector3(cableHoleX - 0.01, cableHoleY - 0.06, cableHoleZ + 0.02),
+        new THREE.Vector3(cableHoleX - 0.01, cableHoleY + 0.18, cableHoleZ + 0.02)
       ],
       0x064e3b,
       0x10b981, // Xanh ngọc cho tín hiệu Công tắc hành trình & Cảm biến về ESP32
@@ -3298,7 +3366,7 @@ export default function CompactInteractiveTwin({
                   <tr>
                     <td className="py-2 px-2.5 text-zinc-700 dark:text-slate-200 font-medium">Ngoại vi vỏ hộp</td>
                     <td className="py-2 px-2.5 text-zinc-800 dark:text-slate-100 text-xs">
-                      2× Ăng-ten Wi-Fi SMA (ESP1 & ESP2) · Nút nhấn nguồn LED vòng xanh lá
+                      2× Ăng-ten SMA mặt trước · Nút LED vòng xanh lá mặt sau · Toàn bộ dây gom qua 1 lỗ đáy hộp · Nguồn tổ ong 12V xoay 90° treo gầm
                     </td>
                   </tr>
                   <tr>
