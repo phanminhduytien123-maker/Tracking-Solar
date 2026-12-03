@@ -319,6 +319,144 @@ function createRealisticSolarPanelTexture() {
 }
 
 /**
+ * Tạo texture bo mạch đục lỗ FR4 xanh lá (Perfboard ESP1/ESP2)
+ */
+function createPerfboardTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#14532d';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Viền đồng nhẹ & lưới lỗ hàn thiếc
+  ctx.strokeStyle = 'rgba(134, 239, 172, 0.14)';
+  ctx.lineWidth = 1;
+  const step = 16;
+  for (let i = 16; i < 512; i += step) {
+    ctx.beginPath();
+    ctx.moveTo(i, 8);
+    ctx.lineTo(i, 504);
+    ctx.stroke();
+  }
+  for (let x = 20; x <= 492; x += step) {
+    for (let y = 20; y <= 492; y += step) {
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath();
+      ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#052e16';
+      ctx.beginPath();
+      ctx.arc(x, y, 1.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Tạo texture màn hình LED 7 đoạn màu đỏ hiển thị điện áp mạch Buck (13.2)
+ */
+function createBuckVoltmeterTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#09090b';
+  ctx.fillRect(0, 0, 256, 128);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(4, 4, 248, 120);
+
+  ctx.shadowColor = '#ef4444';
+  ctx.shadowBlur = 18;
+  ctx.fillStyle = '#ff2a2a';
+  ctx.font = 'bold 82px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('13.2', 128, 68);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Tạo texture mặt xanh bộ điều khiển sạc Solar PWM Charge Controller (LCD 13.2V + nút bấm + USB)
+ */
+function createSolarControllerTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+
+  // Nền xanh dương đặc trưng
+  ctx.fillStyle = '#1d4ed8';
+  ctx.fillRect(0, 0, 512, 256);
+  ctx.strokeStyle = '#60a5fa';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(6, 6, 500, 244);
+
+  // Tiêu đề "SOLAR CHARGE CONTROLLER" ở cạnh trên
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 20px "Be Vietnam Pro", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('SOLAR CHARGE CONTROLLER', 256, 28);
+
+  // Màn hình LCD trung tâm hiển thị 13.2V + biểu tượng bình
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(150, 48, 224, 134);
+  ctx.fillStyle = '#cbd5c0';
+  ctx.fillRect(160, 58, 204, 114);
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 50px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('13.2V', 262, 108);
+  // Biểu tượng pin
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(216, 128, 86, 28);
+  ctx.fillRect(302, 136, 6, 12);
+  for (let b = 0; b < 4; b++) {
+    ctx.fillRect(222 + b * 19, 133, 14, 18);
+  }
+
+  // 3 nút tròn đen bên trái màn hình
+  [78, 122, 166].forEach((cy) => {
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(82, cy, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  });
+
+  // 2 cổng USB trắng bạc bên phải
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(408, 72, 68, 42);
+  ctx.fillRect(408, 134, 68, 42);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(422, 82, 42, 22);
+  ctx.fillRect(422, 144, 42, 22);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 16px sans-serif';
+  ctx.fillText('USB 5V', 442, 206);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
  * Tạo texture rãnh nhôm định hình V-Slot 20x20
  */
 function createVSlotExtrusionTexture() {
@@ -550,6 +688,7 @@ export default function CompactInteractiveTwin({
   const siteLon = Number(location?.lon) || 106.66617;
 
   const [isBoxOpen, setIsBoxOpen] = useState(false);
+  const [isBoxExploded, setIsBoxExploded] = useState(false);
   const [selectedPanel, setSelectedPanel] = useState(null); // null | 'tracker' | 'static' | 'box' | 'sun' | 'anemometer'
   const [showEnvironment, setShowEnvironment] = useState(true);
   const [activeViewPreset, setActiveViewPreset] = useState('overview');
@@ -593,7 +732,6 @@ export default function CompactInteractiveTwin({
     azimuthGroup: null,
     elevationGroup: null,
     lidGroup: null,
-    fanBladesGroup: null,
     sunGroup: null,
     sunRayLine: null,
     sw1LedMat: null,
@@ -610,6 +748,7 @@ export default function CompactInteractiveTwin({
     phiRad: 0,
     tiltRad: 0,
     lidRad: 0,
+    boxExplode: 0,
     camTargetPos: null,
     camLookAt: null,
     trkPower: 0,
@@ -679,10 +818,14 @@ export default function CompactInteractiveTwin({
     if (gridHelper) gridHelper.visible = !showEnvironment;
   }, [showEnvironment]);
 
-  // Đồng bộ góc mở nắp hộp điện 3D
+  // Đồng bộ góc mở nắp hộp điện & chế độ tách 4 tầng
   useEffect(() => {
-    targetAnglesRef.current.lidRad = isBoxOpen ? THREE.MathUtils.degToRad(105) : 0;
+    targetAnglesRef.current.lidRad = isBoxOpen ? THREE.MathUtils.degToRad(108) : 0;
   }, [isBoxOpen]);
+
+  useEffect(() => {
+    targetAnglesRef.current.boxExplode = isBoxExploded ? 1 : 0;
+  }, [isBoxExploded]);
 
   // Đồng bộ đèn báo công tắc hành trình SW1, SW2
   useEffect(() => {
@@ -699,6 +842,7 @@ export default function CompactInteractiveTwin({
   const zoomBackToOverview = () => {
     setSelectedPanel(null);
     setIsBoxOpen(false);
+    setIsBoxExploded(false);
     setActiveViewPreset('overview');
     targetAnglesRef.current.camTargetPos = DEFAULT_CAM_POS.clone();
     targetAnglesRef.current.camLookAt = DEFAULT_LOOK_AT.clone();
@@ -710,6 +854,7 @@ export default function CompactInteractiveTwin({
     if (!preset) return;
     setSelectedPanel(null);
     setIsBoxOpen(false);
+    setIsBoxExploded(false);
     setActiveViewPreset(presetKey);
     targetAnglesRef.current.camTargetPos = preset.pos.clone();
     targetAnglesRef.current.camLookAt = preset.lookAt.clone();
@@ -729,6 +874,7 @@ export default function CompactInteractiveTwin({
     } else {
       setSelectedPanel(null);
       setIsBoxOpen(false);
+      setIsBoxExploded(false);
       targetAnglesRef.current.camTargetPos = INTRO_CAM_POS.clone();
       targetAnglesRef.current.camLookAt = new THREE.Vector3(0, 1.85, 0);
     }
@@ -1620,7 +1766,7 @@ export default function CompactInteractiveTwin({
     updateLeadScrewLinkage(elevationGroup.rotation.z);
 
     // =========================================================================
-    // 3. CHÍNH GIỮA: HỘP ĐIỆN TRẮNG
+    // 3. CHÍNH GIỮA: HỘP ĐIỆN TRẮNG — KẾT CẤU 4 TẦNG THỰC TẾ + VỎ CHE ĐEN + 2 ĂNG-TEN + NÚT LED XANH LÁ
     // =========================================================================
     const boxGroup = new THREE.Group();
     boxGroup.position.set(0.08, frameY + 0.04, 0.05);
@@ -1628,34 +1774,79 @@ export default function CompactInteractiveTwin({
     scene.add(boxGroup);
 
     const boxW = 1.44;
-    const boxH = 0.68;
+    const boxH = 0.78;
     const boxD = 1.24;
     const wallT = 0.045;
 
+    const perfTex = createPerfboardTexture();
+    const buckLedTex = createBuckVoltmeterTexture();
+    const ctrlFaceTex = createSolarControllerTexture();
+
+    const boxWallMat = enclosureAbsMat.clone();
+    const perfBoardMat = new THREE.MeshStandardMaterial({
+      map: perfTex,
+      roughness: 0.42,
+      metalness: 0.18
+    });
+    const blackShroudMat = new THREE.MeshStandardMaterial({
+      color: 0x161a21,
+      metalness: 0.08,
+      roughness: 0.54
+    });
+    const relayBlueMat = new THREE.MeshStandardMaterial({
+      color: 0x0284c7,
+      metalness: 0.14,
+      roughness: 0.28
+    });
+    const redLedMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.8
+    });
+    const greenRingLedMat = new THREE.MeshStandardMaterial({
+      color: 0x16a34a,
+      emissive: 0x22c55e,
+      emissiveIntensity: 3.2,
+      roughness: 0.18
+    });
+    const redSwitchMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      roughness: 0.35
+    });
+    const capBlueMat = new THREE.MeshStandardMaterial({
+      color: 0x0ea5e9,
+      metalness: 0.28,
+      roughness: 0.32
+    });
+    const buckScreenMat = new THREE.MeshBasicMaterial({ map: buckLedTex });
+    const ctrlFaceMat = new THREE.MeshBasicMaterial({ map: ctrlFaceTex });
+
+    // Đáy và 4 vách ngoài hộp điện (4 vách có thể mờ X-Ray khi tách 4 tầng)
     const boxFloor = new THREE.Mesh(new RoundedBoxGeometry(boxW, wallT, boxD, 2, 0.01), enclosureAbsMat);
     boxFloor.position.set(0, wallT / 2, 0);
     boxGroup.add(boxFloor);
 
-    const wallFront = new THREE.Mesh(new RoundedBoxGeometry(boxW, boxH, wallT, 2, 0.01), enclosureAbsMat);
+    const wallFront = new THREE.Mesh(new RoundedBoxGeometry(boxW, boxH, wallT, 2, 0.01), boxWallMat);
     wallFront.position.set(0, boxH / 2, boxD / 2 - wallT / 2);
     wallFront.castShadow = true;
     boxGroup.add(wallFront);
 
-    const wallBack = new THREE.Mesh(new RoundedBoxGeometry(boxW, boxH, wallT, 2, 0.01), enclosureAbsMat);
+    const wallBack = new THREE.Mesh(new RoundedBoxGeometry(boxW, boxH, wallT, 2, 0.01), boxWallMat);
     wallBack.position.set(0, boxH / 2, -boxD / 2 + wallT / 2);
     wallBack.castShadow = true;
     boxGroup.add(wallBack);
 
-    const wallLeft = new THREE.Mesh(new RoundedBoxGeometry(wallT, boxH, boxD - wallT * 1.5, 2, 0.01), enclosureAbsMat);
+    const wallLeft = new THREE.Mesh(new RoundedBoxGeometry(wallT, boxH, boxD - wallT * 1.5, 2, 0.01), boxWallMat);
     wallLeft.position.set(-boxW / 2 + wallT / 2, boxH / 2, 0);
     wallLeft.castShadow = true;
     boxGroup.add(wallLeft);
 
-    const wallRight = new THREE.Mesh(new RoundedBoxGeometry(wallT, boxH, boxD - wallT * 1.5, 2, 0.01), enclosureAbsMat);
+    const wallRight = new THREE.Mesh(new RoundedBoxGeometry(wallT, boxH, boxD - wallT * 1.5, 2, 0.01), boxWallMat);
     wallRight.position.set(boxW / 2 - wallT / 2, boxH / 2, 0);
     wallRight.castShadow = true;
     boxGroup.add(wallRight);
 
+    // Gioăng cao su đen quanh miệng hộp
     const rimF = new THREE.Mesh(new THREE.BoxGeometry(boxW, 0.012, wallT * 0.7), matteBlackPrintMat);
     rimF.position.set(0, boxH + 0.005, boxD / 2 - wallT / 2);
     const rimB = new THREE.Mesh(new THREE.BoxGeometry(boxW, 0.012, wallT * 0.7), matteBlackPrintMat);
@@ -1666,106 +1857,277 @@ export default function CompactInteractiveTwin({
     rimR.position.set(boxW / 2 - wallT / 2, boxH + 0.005, 0);
     boxGroup.add(rimF, rimB, rimL, rimR);
 
-    [-0.38, 0.38].forEach((lx) => {
-      const latchBase = new THREE.Mesh(new RoundedBoxGeometry(0.15, 0.22, 0.045, 2, 0.008), whitePrintMat);
-      latchBase.position.set(lx, boxH - 0.11, boxD / 2 + 0.018);
-      const latchClip = new THREE.Mesh(new RoundedBoxGeometry(0.11, 0.14, 0.03, 2, 0.005), aluFrameMat);
-      latchClip.position.set(lx, boxH - 0.12, boxD / 2 + 0.032);
+    // 2 Bản lề trắng bên phải (+X) và 2 Tai khóa gài trắng bên trái (-X)
+    [-0.34, 0.34].forEach((hz) => {
+      const hingeBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.16, 14), enclosureAbsMat);
+      hingeBarrel.rotation.x = Math.PI / 2;
+      hingeBarrel.position.set(boxW / 2 + 0.022, boxH - 0.01, hz);
+      boxGroup.add(hingeBarrel);
+
+      const latchBase = new THREE.Mesh(new RoundedBoxGeometry(0.045, 0.22, 0.16, 2, 0.008), whitePrintMat);
+      latchBase.position.set(-boxW / 2 - 0.018, boxH - 0.11, hz);
+      const latchClip = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.14, 0.12, 2, 0.005), aluFrameMat);
+      latchClip.position.set(-boxW / 2 - 0.032, boxH - 0.12, hz);
       boxGroup.add(latchBase, latchClip);
     });
 
-    const smaNut = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.05, 6), brassMat);
-    smaNut.rotation.x = Math.PI / 2;
-    smaNut.position.set(0.26, boxH * 0.46, boxD / 2 + 0.02);
-    boxGroup.add(smaNut);
+    // 2 Ăng-ten Wi-Fi SMA màu đen của ESP1 & ESP2 ở cạnh hông sau (-Z)
+    [
+      { x: -0.34, tiltZ: 0.24 },
+      { x: 0.34, tiltZ: -0.24 }
+    ].forEach(({ x, tiltZ }) => {
+      const smaNut = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.05, 6), brassMat);
+      smaNut.rotation.x = Math.PI / 2;
+      smaNut.position.set(x, boxH * 0.62, -boxD / 2 - 0.02);
+      boxGroup.add(smaNut);
 
-    const antKnuckle = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.09, 16), matteBlackPrintMat);
-    antKnuckle.rotation.x = Math.PI / 2;
-    antKnuckle.position.set(0.26, boxH * 0.46, boxD / 2 + 0.055);
-    boxGroup.add(antKnuckle);
+      const antKnuckle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.085, 16), matteBlackPrintMat);
+      antKnuckle.rotation.x = Math.PI / 2;
+      antKnuckle.position.set(x, boxH * 0.62, -boxD / 2 - 0.052);
+      boxGroup.add(antKnuckle);
 
-    const antWhip = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.032, 0.62, 16), matteBlackPrintMat);
-    antWhip.position.set(0.32, boxH * 0.46 + 0.28, boxD / 2 + 0.085);
-    antWhip.rotation.z = -0.18;
-    antWhip.castShadow = true;
-    boxGroup.add(antWhip);
-
-    // Linh kiện bên trong hộp điện
-    const pwmBody = new THREE.Mesh(new RoundedBoxGeometry(0.84, 0.26, 0.36, 2, 0.01), matteBlackPrintMat);
-    pwmBody.position.set(-0.16, 0.22, -0.34);
-    boxGroup.add(pwmBody);
-
-    const pwmFace = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.02, 0.24), pcbBlueMat);
-    pwmFace.position.set(-0.16, 0.355, -0.34);
-    boxGroup.add(pwmFace);
-
-    const pwmSticker = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.022, 0.07), whitePrintMat);
-    pwmSticker.position.set(-0.34, 0.358, -0.44);
-    boxGroup.add(pwmSticker);
-
-    const pwmLcd = new THREE.Mesh(
-      new THREE.BoxGeometry(0.28, 0.024, 0.11),
-      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.2, roughness: 0.2 })
-    );
-    pwmLcd.position.set(-0.16, 0.358, -0.33);
-    boxGroup.add(pwmLcd);
-
-    const perfBoard = new THREE.Mesh(new RoundedBoxGeometry(0.64, 0.03, 0.64, 2, 0.005), whitePrintMat);
-    perfBoard.position.set(-0.32, 0.12, 0.18);
-    boxGroup.add(perfBoard);
-
-    const espBreakout = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.05, 0.28), pcbGreenMat);
-    espBreakout.position.set(-0.22, 0.16, 0.26);
-    const espModule = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.035, 0.18), matteBlackPrintMat);
-    espModule.position.set(-0.22, 0.195, 0.26);
-    const espShield = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.015, 0.13), chromeSteelMat);
-    espShield.position.set(-0.22, 0.218, 0.24);
-    boxGroup.add(espBreakout, espModule, espShield);
-
-    const ina1 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.035, 0.10), pcbBlueMat);
-    ina1.position.set(-0.48, 0.155, 0.05);
-    const ina2 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.035, 0.10), pcbBlueMat);
-    ina2.position.set(-0.32, 0.155, 0.05);
-    const rtcPcb = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.035, 0.12), pcbBlueMat);
-    rtcPcb.position.set(-0.38, 0.155, -0.09);
-    const cr2032 = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.018, 20), chromeSteelMat);
-    cr2032.position.set(-0.38, 0.18, -0.09);
-    boxGroup.add(ina1, ina2, rtcPcb, cr2032);
-
-    const fanFrame = new THREE.Mesh(new RoundedBoxGeometry(0.22, 0.12, 0.22, 2, 0.008), matteBlackPrintMat);
-    fanFrame.position.set(-0.50, 0.18, 0.35);
-    boxGroup.add(fanFrame);
-
-    const fanBladesGroup = new THREE.Group();
-    fanBladesGroup.position.set(-0.50, 0.245, 0.35);
-    const fanHub = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.02, 16), matteBlackPrintMat);
-    const blade1 = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.008, 0.035), blackAnodizedMat);
-    const blade2 = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.008, 0.17), blackAnodizedMat);
-    fanBladesGroup.add(fanHub, blade1, blade2);
-    boxGroup.add(fanBladesGroup);
-
-    [0.18, 0.48].forEach((dx) => {
-      const drvBody = new THREE.Mesh(new RoundedBoxGeometry(0.26, 0.26, 0.64, 2, 0.01), blackAnodizedMat);
-      drvBody.position.set(dx, 0.20, 0.16);
-      const drvTerm = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.055, 0.50), pcbGreenMat);
-      drvTerm.position.set(dx - 0.08, 0.34, 0.16);
-      boxGroup.add(drvBody, drvTerm);
+      const antWhip = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.030, 0.62, 16), matteBlackPrintMat);
+      antWhip.position.set(x - Math.sin(tiltZ) * 0.28, boxH * 0.62 + 0.28, -boxD / 2 - 0.082);
+      antWhip.rotation.z = tiltZ;
+      antWhip.rotation.x = -0.12;
+      antWhip.castShadow = true;
+      boxGroup.add(antWhip);
     });
 
-    const intWire1 = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.22, 0.22, 0.20),
-      new THREE.Vector3(-0.05, 0.42, 0.10),
-      new THREE.Vector3(0.10, 0.36, 0.08)
-    ]);
-    boxGroup.add(new THREE.Mesh(new THREE.TubeGeometry(intWire1, 16, 0.01, 6, false), wireRedMat));
+    // Nút nhấn nguồn kim loại có vòng LED màu xanh lá phát sáng ở mặt trước (+Z)
+    const btnPosX = -0.38;
+    const btnPosY = boxH * 0.34;
+    const btnOuter = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.080, 0.036, 24), aluFrameMat);
+    btnOuter.rotation.x = Math.PI / 2;
+    btnOuter.position.set(btnPosX, btnPosY, boxD / 2 + 0.012);
+    const btnCap = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.042, 24), aluFrameMat);
+    btnCap.rotation.x = Math.PI / 2;
+    btnCap.position.set(btnPosX, btnPosY, boxD / 2 + 0.016);
+    const btnLedRing = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.012, 12, 32), greenRingLedMat);
+    btnLedRing.position.set(btnPosX, btnPosY, boxD / 2 + 0.032);
+    boxGroup.add(btnOuter, btnCap, btnLedRing);
 
-    const intWire2 = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.32, 0.22, 0.05),
-      new THREE.Vector3(-0.10, 0.44, -0.08),
-      new THREE.Vector3(0.39, 0.36, 0.18)
-    ]);
-    boxGroup.add(new THREE.Mesh(new THREE.TubeGeometry(intWire2, 16, 0.01, 6, false), wireBlueMat));
+    // -------------------------------------------------------------------------
+    // TẦNG 1 (ĐÁY HỘP): 2 DRIVER ĐỘNG CƠ BƯỚC DM556 ĐẶT NẰM SONG SONG
+    // -------------------------------------------------------------------------
+    const tier1Dm556Group = new THREE.Group();
+    boxGroup.add(tier1Dm556Group);
 
+    [-0.31, 0.31].forEach((dx) => {
+      const drvBody = new THREE.Mesh(new RoundedBoxGeometry(0.50, 0.17, 0.86, 2, 0.012), blackAnodizedMat);
+      drvBody.position.set(dx, 0.135, 0.02);
+      drvBody.castShadow = true;
+      tier1Dm556Group.add(drvBody);
+
+      // Các rãnh tản nhiệt nhôm dọc thân DM556
+      for (let f = -3; f <= 3; f++) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.178, 0.80), matteBlackPrintMat);
+        fin.position.set(dx + f * 0.062, 0.138, 0.02);
+        tier1Dm556Group.add(fin);
+      }
+
+      // Khối công tắc DIP đỏ & 2 hàng terminal xanh lá
+      const dipBlk = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.055), redSwitchMat);
+      dipBlk.position.set(dx - 0.12, 0.226, -0.28);
+      const drvTermCtrl = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.045, 0.32), pcbGreenMat);
+      drvTermCtrl.position.set(dx - 0.18, 0.22, 0.06);
+      const drvTermPwr = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.045, 0.34), pcbGreenMat);
+      drvTermPwr.position.set(dx + 0.18, 0.22, 0.06);
+      tier1Dm556Group.add(dipBlk, drvTermCtrl, drvTermPwr);
+    });
+
+    // -------------------------------------------------------------------------
+    // TẦNG 2 (PHÍA TRÊN DM556 BÊN PHẢI): MODULE RELAY 6 KÊNH (JQC-3FF-S-Z XANH DƯƠNG)
+    // -------------------------------------------------------------------------
+    const tier2RelayGroup = new THREE.Group();
+    boxGroup.add(tier2RelayGroup);
+
+    const relayPcb = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.022, 0.90, 2, 0.006), matteBlackPrintMat);
+    relayPcb.position.set(0.32, 0.26, 0.00);
+    tier2RelayGroup.add(relayPcb);
+
+    for (let r = 0; r < 6; r++) {
+      const rz = -0.35 + r * 0.14;
+      const relayCube = new THREE.Mesh(new RoundedBoxGeometry(0.17, 0.125, 0.115, 2, 0.008), relayBlueMat);
+      relayCube.position.set(0.36, 0.33, rz);
+      relayCube.castShadow = true;
+      const relayTerm = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.055, 0.105), pcbBlueMat);
+      relayTerm.position.set(0.16, 0.295, rz);
+      const opto = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.025, 0.045), matteBlackPrintMat);
+      opto.position.set(0.49, 0.28, rz);
+      tier2RelayGroup.add(relayCube, relayTerm, opto);
+    }
+    const relayLed = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 10), redLedMat);
+    relayLed.position.set(0.51, 0.285, 0.36);
+    tier2RelayGroup.add(relayLed);
+
+    // Bó dây tín hiệu & dây nguồn nhiều màu tầng Relay
+    [
+      { pts: [[0.14, 0.30, -0.25], [0.02, 0.36, -0.05], [-0.06, 0.42, 0.12]], mat: wireRedMat },
+      { pts: [[0.14, 0.30, 0.10], [0.00, 0.35, 0.20], [-0.08, 0.44, 0.18]], mat: wireBlueMat }
+    ].forEach(({ pts, mat }) => {
+      const curve = new THREE.CatmullRomCurve3(pts.map(([px, py, pz]) => new THREE.Vector3(px, py, pz)));
+      tier2RelayGroup.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.009, 6, false), mat));
+    });
+
+    // -------------------------------------------------------------------------
+    // GÁC 3 (TRÊN DM556 BÊN TRÁI, NGAY DƯỚI ESP1): MẠCH CHỨA ESP32 #2 (ĐO VOC/ISC)
+    // -------------------------------------------------------------------------
+    const tier3Esp2Group = new THREE.Group();
+    boxGroup.add(tier3Esp2Group);
+
+    [-0.34, 0.34].forEach((sz) => {
+      const railEsp2 = new THREE.Mesh(new RoundedBoxGeometry(0.60, 0.04, 0.05, 2, 0.006), whitePrintMat);
+      railEsp2.position.set(-0.33, 0.29, sz);
+      tier3Esp2Group.add(railEsp2);
+    });
+
+    const esp2Board = new THREE.Mesh(new RoundedBoxGeometry(0.58, 0.02, 0.84, 2, 0.006), perfBoardMat);
+    esp2Board.position.set(-0.33, 0.32, 0.00);
+    tier3Esp2Group.add(esp2Board);
+
+    const esp2Dev = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.032, 0.36), matteBlackPrintMat);
+    esp2Dev.position.set(-0.24, 0.345, 0.14);
+    const esp2Shield = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.015, 0.14), chromeSteelMat);
+    esp2Shield.position.set(-0.24, 0.368, 0.19);
+    const esp2Led = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), redLedMat);
+    esp2Led.position.set(-0.23, 0.368, 0.04);
+    tier3Esp2Group.add(esp2Dev, esp2Shield, esp2Led);
+
+    // 2 Cảm biến dòng ACS712 xanh dương + domino xanh trên bo ESP2
+    [-0.14, 0.12].forEach((az) => {
+      const acsPcb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.028, 0.12), pcbBlueMat);
+      acsPcb.position.set(-0.48, 0.345, az);
+      const acsTerm = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.08), pcbBlueMat);
+      acsTerm.position.set(-0.52, 0.37, az);
+      tier3Esp2Group.add(acsPcb, acsTerm);
+    });
+    const esp2Term = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.045, 0.46), pcbGreenMat);
+    esp2Term.position.set(-0.08, 0.352, -0.04);
+    tier3Esp2Group.add(esp2Term);
+
+    // -------------------------------------------------------------------------
+    // GÁC 4 TRÊN CÙNG BÊN TRÁI (NHÌN THẤY NGAY KHI MỞ HỘP - HÌNH 1): MẠCH CHỨA ESP32-S3 #1
+    // -------------------------------------------------------------------------
+    const tier4Esp1Group = new THREE.Group();
+    boxGroup.add(tier4Esp1Group);
+
+    // Khung gác in 3D màu trắng đỡ bo mạch ESP1
+    [-0.44, 0.44].forEach((sz) => {
+      const railEsp1 = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.045, 0.055, 2, 0.006), whitePrintMat);
+      railEsp1.position.set(-0.33, 0.545, sz);
+      tier4Esp1Group.add(railEsp1);
+    });
+    const railInnerEsp1 = new THREE.Mesh(new RoundedBoxGeometry(0.055, 0.045, 0.94, 2, 0.006), whitePrintMat);
+    railInnerEsp1.position.set(-0.02, 0.545, 0.02);
+    tier4Esp1Group.add(railInnerEsp1);
+
+    // Bo mạch đục lỗ xanh lá ESP1
+    const perfBoard = new THREE.Mesh(new RoundedBoxGeometry(0.60, 0.024, 0.94, 2, 0.006), perfBoardMat);
+    perfBoard.position.set(-0.33, 0.578, 0.02);
+    perfBoard.castShadow = true;
+    tier4Esp1Group.add(perfBoard);
+
+    // Hàng domino terminal xanh lá cạnh trên (-Z) và cạnh trong (+X) giống Hình 1
+    const topTermRow = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.055, 0.075), pcbGreenMat);
+    topTermRow.position.set(-0.35, 0.618, -0.39);
+    const innerTerm1 = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.055, 0.30), pcbGreenMat);
+    innerTerm1.position.set(-0.08, 0.618, -0.22);
+    const innerTerm2 = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.055, 0.34), pcbGreenMat);
+    innerTerm2.position.set(-0.08, 0.618, 0.20);
+    tier4Esp1Group.add(topTermRow, innerTerm1, innerTerm2);
+
+    // ESP32-S3 DevKitC-1 (cổng USB-C đôi hướng -Z, shield kim loại hướng +Z, LED đỏ sáng)
+    const espBreakout = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.036, 0.42), matteBlackPrintMat);
+    espBreakout.position.set(-0.24, 0.608, 0.16);
+    const espShield = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.016, 0.14), chromeSteelMat);
+    espShield.position.set(-0.24, 0.634, 0.25);
+    const usb1 = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.018, 0.04), chromeSteelMat);
+    usb1.position.set(-0.28, 0.632, -0.02);
+    const usb2 = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.018, 0.04), chromeSteelMat);
+    usb2.position.set(-0.20, 0.632, -0.02);
+    const esp1Led = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), redLedMat);
+    esp1Led.position.set(-0.24, 0.634, 0.12);
+    tier4Esp1Group.add(espBreakout, espShield, usb1, usb2, esp1Led);
+
+    // Mạch hạ áp Buck Converter xanh dương có màn hình LED 7 đoạn đỏ "13.2" ở mép ngoài trái
+    const buckPcb = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.026, 0.38), pcbBlueMat);
+    buckPcb.position.set(-0.50, 0.604, 0.22);
+    const buckLedHousing = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.14), matteBlackPrintMat);
+    buckLedHousing.position.set(-0.48, 0.626, 0.22);
+    const buckScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.10, 0.12), buckScreenMat);
+    buckScreen.rotation.x = -Math.PI / 2;
+    buckScreen.position.set(-0.48, 0.640, 0.22);
+    const buckCap1 = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.045, 14), chromeSteelMat);
+    buckCap1.position.set(-0.54, 0.634, 0.34);
+    const buckInd = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.032, 0.06), matteBlackPrintMat);
+    buckInd.position.set(-0.50, 0.628, 0.09);
+    const buckLed = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 8), redLedMat);
+    buckLed.position.set(-0.46, 0.632, 0.13);
+    tier4Esp1Group.add(buckPcb, buckLedHousing, buckScreen, buckCap1, buckInd, buckLed);
+
+    // Tụ hóa xanh dương & RTC DS3231 (pin cúc áo CR2032) + 2 module INA226 (Tracker & Static)
+    const bigCap = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.030, 0.08, 16), capBlueMat);
+    bigCap.position.set(-0.20, 0.63, -0.08);
+    const rtcPcb = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.028, 0.13), pcbBlueMat);
+    rtcPcb.position.set(-0.26, 0.605, -0.27);
+    const cr2032 = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.02, 20), chromeSteelMat);
+    cr2032.position.set(-0.26, 0.628, -0.27);
+    const rtcLed = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), redLedMat);
+    rtcLed.position.set(-0.31, 0.625, -0.22);
+
+    const ina1 = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.028, 0.10), pcbBlueMat);
+    ina1.position.set(-0.52, 0.605, -0.26);
+    const ina1Term = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.042, 0.065), pcbGreenMat);
+    ina1Term.position.set(-0.57, 0.626, -0.26);
+    const ina2 = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.028, 0.10), pcbBlueMat);
+    ina2.position.set(-0.52, 0.605, -0.11);
+    const ina2Term = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.042, 0.065), pcbGreenMat);
+    ina2Term.position.set(-0.57, 0.626, -0.11);
+    tier4Esp1Group.add(bigCap, rtcPcb, cr2032, rtcLed, ina1, ina1Term, ina2, ina2Term);
+
+    // -------------------------------------------------------------------------
+    // LỚP VỎ CHE IN 3D MÀU ĐEN MỜ + MẠCH SẠC ẮC QUY SOLAR PWM (NHÌN THẤY NGAY KHI MỞ HỘP - HÌNH 1)
+    // -------------------------------------------------------------------------
+    const tier5ShroudGroup = new THREE.Group();
+    boxGroup.add(tier5ShroudGroup);
+
+    // Vỏ che in 3D màu ĐEN (đổi từ đỏ sang đen theo đúng yêu cầu thực tế)
+    const shroudTopLip = new THREE.Mesh(new RoundedBoxGeometry(1.32, 0.028, 0.08, 2, 0.006), blackShroudMat);
+    shroudTopLip.position.set(0.00, 0.72, -0.53);
+    const shroudRightLower = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.028, 0.36, 2, 0.006), blackShroudMat);
+    shroudRightLower.position.set(0.35, 0.72, 0.37);
+    const shroudRightEdge = new THREE.Mesh(new RoundedBoxGeometry(0.06, 0.028, 0.68, 2, 0.006), blackShroudMat);
+    shroudRightEdge.position.set(0.63, 0.72, -0.15);
+    const shroudCenterBar = new THREE.Mesh(new RoundedBoxGeometry(0.055, 0.028, 0.68, 2, 0.006), blackShroudMat);
+    shroudCenterBar.position.set(0.06, 0.72, -0.15);
+    tier5ShroudGroup.add(shroudTopLip, shroudRightLower, shroudRightEdge, shroudCenterBar);
+
+    // Mạch sạc ắc quy Solar PWM gắn âm vào mặt vỏ che bên trên (nửa phải-trên hộp)
+    const pwmBody = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.14, 0.66, 2, 0.01), matteBlackPrintMat);
+    pwmBody.position.set(0.34, 0.66, -0.14);
+    pwmBody.castShadow = true;
+    tier5ShroudGroup.add(pwmBody);
+
+    // Thanh kẹp 6 vít terminal (PV± / BAT± / LOAD±) dọc mép trái mặt bộ sạc
+    const pwmTermStrip = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.025, 0.62), blackAnodizedMat);
+    pwmTermStrip.position.set(0.15, 0.735, -0.14);
+    tier5ShroudGroup.add(pwmTermStrip);
+    for (let s = 0; s < 6; s++) {
+      const screwHead = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.014, 12), chromeSteelMat);
+      screwHead.position.set(0.15, 0.748, -0.39 + s * 0.10);
+      tier5ShroudGroup.add(screwHead);
+    }
+
+    // Mặt xanh bộ điều khiển sạc Solar PWM (LCD 13.2V + 3 nút + 2 cổng USB)
+    const pwmFacePlane = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.36), ctrlFaceMat);
+    pwmFacePlane.rotation.order = 'YXZ';
+    pwmFacePlane.rotation.x = -Math.PI / 2;
+    pwmFacePlane.rotation.y = -Math.PI / 2;
+    pwmFacePlane.position.set(0.40, 0.742, -0.14);
+    tier5ShroudGroup.add(pwmFacePlane);
+
+    // Nắp hộp điện màu trắng có bản lề (+X)
     const lidGroup = new THREE.Group();
     lidGroup.position.set(boxW / 2, boxH, 0);
     boxGroup.add(lidGroup);
@@ -2134,32 +2496,32 @@ export default function CompactInteractiveTwin({
       'solar_static'
     );
 
-    // A3. Từ 2 cảm biến INA226 -> Bộ điều khiển sạc Solar PWM (trong hộp điện)
+    // A3. Từ 2 cảm biến INA226 (Gác 4 ESP1) -> Bộ điều khiển sạc Solar PWM (trên vỏ che bên phải)
     createAnimatedFlowPath(
-      boxGroup,
+      tier5ShroudGroup,
       [
-        new THREE.Vector3(-0.48, 0.17, 0.05),
-        new THREE.Vector3(-0.42, 0.28, -0.14),
-        new THREE.Vector3(-0.32, 0.35, -0.28)
+        new THREE.Vector3(-0.52, 0.62, -0.26),
+        new THREE.Vector3(-0.18, 0.70, -0.26),
+        new THREE.Vector3(0.15, 0.74, -0.24)
       ],
       0xdc2626,
       0x38bdf8,
-      0.009,
+      0.008,
       3,
       0.42,
       'solar_tracker'
     );
 
     createAnimatedFlowPath(
-      boxGroup,
+      tier5ShroudGroup,
       [
-        new THREE.Vector3(-0.32, 0.17, 0.05),
-        new THREE.Vector3(-0.22, 0.28, -0.14),
-        new THREE.Vector3(-0.14, 0.35, -0.28)
+        new THREE.Vector3(-0.52, 0.62, -0.11),
+        new THREE.Vector3(-0.16, 0.70, -0.14),
+        new THREE.Vector3(0.15, 0.74, -0.14)
       ],
       0xd97706,
       0xfbbf24,
-      0.009,
+      0.008,
       3,
       0.42,
       'solar_static'
@@ -2230,30 +2592,30 @@ export default function CompactInteractiveTwin({
       'internal_power'
     );
 
-    // B1. Cấp nguồn từ Bình Ắc quy / Mạch PWM -> ESP32-S3 & 2 Driver Động cơ Stepper
+    // B1. Cấp nguồn từ Bình Ắc quy / Mạch PWM -> Buck Converter & ESP32-S3 #1 (Gác 4) + ESP2 (Gác 3)
     createAnimatedFlowPath(
-      boxGroup,
+      tier4Esp1Group,
       [
-        new THREE.Vector3(-0.04, 0.34, -0.24),
-        new THREE.Vector3(-0.15, 0.26, 0.02),
-        new THREE.Vector3(-0.22, 0.20, 0.24)
+        new THREE.Vector3(0.15, 0.72, 0.02),
+        new THREE.Vector3(-0.08, 0.66, 0.14),
+        new THREE.Vector3(-0.24, 0.62, 0.16)
       ],
       0xb91c1c,
       0xf43f5e,
-      0.008,
+      0.007,
       3,
       0.28,
       'internal_power'
     );
 
-    // B2. Giao tiếp I2C: Cảm biến INA226 & Đồng hồ thời gian thực DS3231 RTC -> Vi điều khiển ESP32-S3
+    // B2. Giao tiếp I2C: 2× INA226 & DS3231 RTC -> Vi điều khiển ESP32-S3 #1 (trên Gác 4)
     createAnimatedFlowPath(
-      boxGroup,
+      tier4Esp1Group,
       [
-        new THREE.Vector3(-0.48, 0.17, 0.05),
-        new THREE.Vector3(-0.38, 0.22, -0.09), // Qua DS3231 RTC
-        new THREE.Vector3(-0.32, 0.22, 0.05),  // Qua INA226 #2
-        new THREE.Vector3(-0.22, 0.21, 0.24)   // Về ESP32-S3
+        new THREE.Vector3(-0.52, 0.62, -0.26),
+        new THREE.Vector3(-0.26, 0.63, -0.27), // Qua DS3231 RTC
+        new THREE.Vector3(-0.52, 0.62, -0.11), // Qua INA226 #2
+        new THREE.Vector3(-0.24, 0.62, 0.16)   // Về ESP32-S3 #1
       ],
       0x0284c7,
       0x38bdf8,
@@ -2263,18 +2625,18 @@ export default function CompactInteractiveTwin({
       'signal_i2c'
     );
 
-    // B3. Xung điều khiển Step/Dir từ ESP32-S3 -> 2 bộ Driver TB6600 trong tủ điện
+    // B3. Xung điều khiển Step/Dir từ ESP32-S3 #1 (Gác 4) -> 2× Driver DM556 (Tầng đáy)
     createAnimatedFlowPath(
       boxGroup,
       [
-        new THREE.Vector3(-0.22, 0.22, 0.20),
-        new THREE.Vector3(-0.05, 0.40, 0.12),
-        new THREE.Vector3(0.10, 0.35, 0.12),
-        new THREE.Vector3(0.40, 0.35, 0.16)
+        new THREE.Vector3(-0.08, 0.60, 0.20),
+        new THREE.Vector3(0.02, 0.44, 0.24),
+        new THREE.Vector3(0.16, 0.24, 0.16),
+        new THREE.Vector3(-0.28, 0.23, 0.08)
       ],
       0x2563eb,
       0x60a5fa,
-      0.008,
+      0.007,
       3,
       0.40,
       'motor_drive'
@@ -2367,7 +2729,6 @@ export default function CompactInteractiveTwin({
       azimuthGroup,
       elevationGroup,
       lidGroup,
-      fanBladesGroup,
       sunGroup,
       sunRayLine,
       sw1LedMat,
@@ -2431,8 +2792,13 @@ export default function CompactInteractiveTwin({
         setIsBoxOpen(true);
         setSelectedPanel('box');
         setActiveViewPreset(null);
-        targetAnglesRef.current.camTargetPos = new THREE.Vector3(0.28, 3.25, 1.85);
-        targetAnglesRef.current.camLookAt = new THREE.Vector3(0.25, 0.45, -0.05);
+        const explodedNow = targetAnglesRef.current.boxExplode > 0.5;
+        targetAnglesRef.current.camTargetPos = explodedNow
+          ? new THREE.Vector3(1.05, 3.35, 3.85)
+          : new THREE.Vector3(0.52, 3.10, 1.48);
+        targetAnglesRef.current.camLookAt = explodedNow
+          ? new THREE.Vector3(0.65, 1.38, 0.05)
+          : new THREE.Vector3(0.45, 0.72, 0.05);
         return;
       }
 
@@ -2457,6 +2823,7 @@ export default function CompactInteractiveTwin({
       // 6. Nhấn ra ngoài khoảng trống -> Thu phóng trở lại toàn cảnh & Đóng bảng thông số
       setSelectedPanel(null);
       setIsBoxOpen(false);
+      setIsBoxExploded(false);
       setActiveViewPreset('overview');
       targetAnglesRef.current.camTargetPos = DEFAULT_CAM_POS.clone();
       targetAnglesRef.current.camLookAt = DEFAULT_LOOK_AT.clone();
@@ -2473,6 +2840,7 @@ export default function CompactInteractiveTwin({
           targetAnglesRef.current.focusedPanel = null;
           setSelectedPanel(null);
           setIsBoxOpen(false);
+          setIsBoxExploded(false);
           targetAnglesRef.current.camTargetPos = DEFAULT_CAM_POS.clone();
           targetAnglesRef.current.camLookAt = DEFAULT_LOOK_AT.clone();
           return;
@@ -2494,19 +2862,31 @@ export default function CompactInteractiveTwin({
     let animId;
     let lastTime = performance.now();
     let westOpacity = 1.0;
+    let boxExplodeCur = 0.0;
     const animate = () => {
       animId = requestAnimationFrame(animate);
       const now = performance.now();
       const dt = Math.min((now - lastTime) / 1000, 0.1);
       lastTime = now;
 
-      const { phiRad, tiltRad, lidRad, camTargetPos, camLookAt, trkPower, staPower } = targetAnglesRef.current;
+      const { phiRad, tiltRad, lidRad, boxExplode, camTargetPos, camLookAt, trkPower, staPower } = targetAnglesRef.current;
 
       azimuthGroup.rotation.y += (phiRad - azimuthGroup.rotation.y) * 0.1;
       elevationGroup.rotation.z += (tiltRad - elevationGroup.rotation.z) * 0.1;
       updateLeadScrewLinkage(elevationGroup.rotation.z);
       lidGroup.rotation.z += (-lidRad - lidGroup.rotation.z) * 0.12;
-      fanBladesGroup.rotation.y += 0.14;
+      boxExplodeCur += ((boxExplode || 0) - boxExplodeCur) * 0.14;
+      tier2RelayGroup.position.y = boxExplodeCur * 0.28;
+      tier3Esp2Group.position.y = boxExplodeCur * 0.56;
+      tier4Esp1Group.position.y = boxExplodeCur * 0.92;
+      tier5ShroudGroup.position.y = boxExplodeCur * 1.32;
+      const wallFade = boxExplodeCur > 0.02;
+      if (boxWallMat.transparent !== wallFade) {
+        boxWallMat.transparent = wallFade;
+        boxWallMat.depthWrite = !wallFade;
+        boxWallMat.needsUpdate = true;
+      }
+      boxWallMat.opacity = wallFade ? (1.0 - boxExplodeCur * 0.78) : 1.0;
       anemometerRotorGroup.rotation.y += 0.035;
 
       // Cập nhật dòng chảy năng lượng mặt trời (phụ thuộc số đọc INA226) và dòng tín hiệu điều khiển
@@ -2567,13 +2947,13 @@ export default function CompactInteractiveTwin({
       });
 
       if (camTargetPos) {
-        camera.position.lerp(camTargetPos, 0.08);
+        camera.position.lerp(camTargetPos, 0.11);
         if (camera.position.distanceTo(camTargetPos) < 0.05) {
           targetAnglesRef.current.camTargetPos = null;
         }
       }
       if (camLookAt) {
-        controls.target.lerp(camLookAt, 0.08);
+        controls.target.lerp(camLookAt, 0.11);
         if (controls.target.distanceTo(camLookAt) < 0.03) {
           targetAnglesRef.current.camLookAt = null;
         }
@@ -2613,6 +2993,19 @@ export default function CompactInteractiveTwin({
       solarArcDisposables.geoms.forEach((g) => g.dispose());
       solarArcDisposables.mats.forEach((m) => m.dispose());
       solarArcDisposables.texs.forEach((t) => t.dispose());
+      perfTex.dispose();
+      buckLedTex.dispose();
+      ctrlFaceTex.dispose();
+      boxWallMat.dispose();
+      perfBoardMat.dispose();
+      blackShroudMat.dispose();
+      relayBlueMat.dispose();
+      redLedMat.dispose();
+      greenRingLedMat.dispose();
+      redSwitchMat.dispose();
+      capBlueMat.dispose();
+      buckScreenMat.dispose();
+      ctrlFaceMat.dispose();
       rooftopEnv.dispose();
       pmremGenerator.dispose();
       controls.dispose();
@@ -2651,6 +3044,25 @@ export default function CompactInteractiveTwin({
             {preset.label}
           </button>
         ))}
+        <div className="w-px h-4 bg-zinc-300 dark:bg-slate-700 mx-0.5 shrink-0" />
+        <button
+          type="button"
+          onClick={() => {
+            setIsBoxOpen(true);
+            setIsBoxExploded(false);
+            setSelectedPanel('box');
+            setActiveViewPreset(null);
+            targetAnglesRef.current.camTargetPos = new THREE.Vector3(0.52, 3.10, 1.48);
+            targetAnglesRef.current.camLookAt = new THREE.Vector3(0.45, 0.72, 0.05);
+          }}
+          className={`shrink-0 whitespace-nowrap px-2.5 py-1 text-xs font-semibold rounded border transition-colors cursor-pointer ${
+            selectedPanel === 'box'
+              ? 'bg-blue-700 border-blue-700 text-white'
+              : 'bg-zinc-50 dark:bg-slate-800 border-zinc-300 dark:border-slate-700 text-zinc-700 dark:text-slate-200 hover:bg-zinc-100 dark:hover:bg-slate-700'
+          }`}
+        >
+          Hộp điện
+        </button>
         <div className="w-px h-4 bg-zinc-300 dark:bg-slate-700 mx-0.5 shrink-0" />
         <button
           type="button"
@@ -2814,49 +3226,100 @@ export default function CompactInteractiveTwin({
           )}
 
           {selectedPanel === 'box' && (
-            <table className="lab-table text-xs sm:text-sm">
-              <tbody className="divide-y divide-zinc-200 dark:divide-slate-800">
-                <tr>
-                  <td className="py-2 px-2.5 text-zinc-700 dark:text-slate-200 font-medium">Trạng thái vận hành</td>
-                  <td className="py-2 px-2.5 font-bold text-zinc-900 dark:text-white">
-                    {system?.displayState || 'Bình thường'}
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2 px-2.5 text-zinc-700 dark:text-slate-200 font-medium">Mạch Ắc quy 12V (2 dây + / -)</td>
-                  <td className="py-2 px-2.5 font-semibold text-zinc-800 dark:text-slate-100">
-                    {(Number(tracking.power) || 0) + (Number(stat.power) || 0) > 0.05
-                      ? `Đang nạp vào Ắc quy (${formatValueOrDash((Number(tracking.power) || 0) + (Number(stat.power) || 0), 1, 'W')})`
-                      : 'Xả nguồn 12V nuôi tủ điện (Ban đêm 0,0 W)'}
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2 px-2.5 text-zinc-700 dark:text-slate-200 font-medium">Luồng tín hiệu nội bộ</td>
-                  <td className="py-2 px-2.5 text-zinc-800 dark:text-slate-100 text-xs">
-                    <div>I2C (INA226 + DS3231) → ESP32-S3 → Driver Stepper</div>
-                    <div className="text-zinc-500 dark:text-slate-400 mt-0.5">
-                      Phản hồi: Encoder 1/2 + Công tắc hành trình SW1/SW2 → ESP32
-                    </div>
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2 px-2.5 text-zinc-700 dark:text-slate-200 font-medium">Nhiệt độ hộp điện (RTC)</td>
-                  <td className="py-2 px-2.5 font-semibold text-zinc-800 dark:text-slate-100">
-                    {system?.rtcTemp !== null && system?.rtcTemp !== undefined
-                      ? `${Number(system.rtcTemp).toFixed(1).replace('.', ',')} °C`
-                      : '--'}
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2 px-2.5 text-zinc-700 dark:text-slate-200 font-medium">Độ lệch đồng hồ RTC</td>
-                  <td className="py-2 px-2.5 font-semibold text-zinc-800 dark:text-slate-100">
-                    {system?.rtcOffsetMs !== null && system?.rtcOffsetMs !== undefined
-                      ? formatSignedNumber(system.rtcOffsetMs, 0, 'ms')
-                      : '--'}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-1 bg-zinc-100 dark:bg-slate-800/80 p-1 rounded-sm border border-zinc-200 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsBoxOpen(false);
+                    setIsBoxExploded(false);
+                    targetAnglesRef.current.camTargetPos = new THREE.Vector3(-0.35, 1.55, 2.45);
+                    targetAnglesRef.current.camLookAt = new THREE.Vector3(0.42, 0.72, 0.05);
+                  }}
+                  className={`flex-1 py-1 px-1.5 text-xs font-semibold rounded-xs cursor-pointer transition-colors ${
+                    !isBoxOpen && !isBoxExploded
+                      ? 'bg-white dark:bg-slate-700 text-zinc-900 dark:text-white shadow-xs'
+                      : 'text-zinc-600 dark:text-slate-300 hover:text-zinc-900'
+                  }`}
+                >
+                  Vỏ ngoài
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsBoxOpen(true);
+                    setIsBoxExploded(false);
+                    targetAnglesRef.current.camTargetPos = new THREE.Vector3(0.52, 3.10, 1.48);
+                    targetAnglesRef.current.camLookAt = new THREE.Vector3(0.45, 0.72, 0.05);
+                  }}
+                  className={`flex-1 py-1 px-1.5 text-xs font-semibold rounded-xs cursor-pointer transition-colors ${
+                    isBoxOpen && !isBoxExploded
+                      ? 'bg-white dark:bg-slate-700 text-zinc-900 dark:text-white shadow-xs'
+                      : 'text-zinc-600 dark:text-slate-300 hover:text-zinc-900'
+                  }`}
+                >
+                  Mặt mở hộp
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsBoxOpen(true);
+                    setIsBoxExploded(true);
+                    targetAnglesRef.current.camTargetPos = new THREE.Vector3(1.05, 3.35, 3.85);
+                    targetAnglesRef.current.camLookAt = new THREE.Vector3(0.65, 1.38, 0.05);
+                  }}
+                  className={`flex-1 py-1 px-1.5 text-xs font-semibold rounded-xs cursor-pointer transition-colors ${
+                    isBoxExploded
+                      ? 'bg-blue-700 text-white shadow-xs'
+                      : 'text-zinc-600 dark:text-slate-300 hover:text-zinc-900'
+                  }`}
+                >
+                  Tách 4 tầng
+                </button>
+              </div>
+
+              <table className="lab-table text-xs sm:text-sm">
+                <tbody className="divide-y divide-zinc-200 dark:divide-slate-800">
+                  <tr>
+                    <td className="py-2 px-2.5 text-zinc-700 dark:text-slate-200 font-medium">Trạng thái vận hành</td>
+                    <td className="py-2 px-2.5 font-bold text-zinc-900 dark:text-white">
+                      {system?.displayState || 'Bình thường'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-2.5 text-zinc-700 dark:text-slate-200 font-medium">Kết cấu 4 tầng trong hộp</td>
+                    <td className="py-2 px-2.5 text-zinc-800 dark:text-slate-100 text-xs space-y-0.5">
+                      <div><span className="font-semibold">Tầng 4 (Mở nắp):</span> Bo ESP32-S3 #1 + Vỏ che đen gắn Mạch sạc Solar PWM</div>
+                      <div><span className="font-semibold">Gác 3:</span> Bo ESP32 #2 (đo Voc/Isc & nhiệt độ)</div>
+                      <div><span className="font-semibold">Tầng 2:</span> Module Relay 6 kênh (5V JQC-3FF)</div>
+                      <div><span className="font-semibold">Đáy hộp:</span> 2× Driver động cơ bước DM556</div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-2.5 text-zinc-700 dark:text-slate-200 font-medium">Ngoại vi vỏ hộp</td>
+                    <td className="py-2 px-2.5 text-zinc-800 dark:text-slate-100 text-xs">
+                      2× Ăng-ten Wi-Fi SMA (ESP1 & ESP2) · Nút nhấn nguồn LED vòng xanh lá
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-2.5 text-zinc-700 dark:text-slate-200 font-medium">Mạch Ắc quy 12V (2 dây + / -)</td>
+                    <td className="py-2 px-2.5 font-semibold text-zinc-800 dark:text-slate-100">
+                      {(Number(tracking.power) || 0) + (Number(stat.power) || 0) > 0.05
+                        ? `Đang nạp vào Ắc quy (${formatValueOrDash((Number(tracking.power) || 0) + (Number(stat.power) || 0), 1, 'W')})`
+                        : 'Xả nguồn 12V nuôi tủ điện (Ban đêm 0,0 W)'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-2.5 text-zinc-700 dark:text-slate-200 font-medium">Nhiệt độ hộp điện (RTC)</td>
+                    <td className="py-2 px-2.5 font-semibold text-zinc-800 dark:text-slate-100">
+                      {system?.rtcTemp !== null && system?.rtcTemp !== undefined
+                        ? `${Number(system.rtcTemp).toFixed(1).replace('.', ',')} °C`
+                        : '--'}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           )}
 
           {selectedPanel === 'anemometer' && (
