@@ -3053,9 +3053,16 @@ export default function CompactInteractiveTwin({
       renderer.setSize(newW, newH);
     };
     window.addEventListener('resize', handleResize);
+    const resizeObserver = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => handleResize())
+      : null;
+    if (resizeObserver && container) {
+      resizeObserver.observe(container);
+    }
 
     return () => {
       window.removeEventListener('resize', handleResize);
+      if (resizeObserver) resizeObserver.disconnect();
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
       renderer.domElement.removeEventListener('wheel', handleWheel, { capture: true });
@@ -3085,7 +3092,7 @@ export default function CompactInteractiveTwin({
 
   return (
     <div
-      className="relative w-full h-[calc(100dvh-160px)] sm:h-[calc(100vh-115px)] min-h-[380px] sm:min-h-[540px] select-none overflow-hidden"
+      className="relative w-full h-full min-h-0 select-none overflow-hidden"
       onWheel={(e) => {
         if (e.deltaY > 0 && selectedPanel) {
           zoomBackToOverview();
@@ -3099,7 +3106,7 @@ export default function CompactInteractiveTwin({
       />
 
       {/* THANH CHỌN GÓC QUAN SÁT & BẬT/TẮT MÔI TRƯỜNG SÂN THƯỢNG */}
-      <div className="absolute top-2 sm:top-auto sm:bottom-3 left-2 right-2 sm:left-3 sm:right-auto z-20 flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-zinc-300 dark:border-slate-700 rounded-md shadow-lg p-1.5">
+      <div className="absolute top-2 sm:top-auto sm:bottom-3 left-2 right-2 sm:left-3 sm:right-auto sm:max-w-[calc(100%-360px)] z-20 flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-zinc-300 dark:border-slate-700 rounded-md shadow-lg p-1.5">
         {Object.entries(CAMERA_PRESETS).map(([key, preset]) => (
           <button
             key={key}
@@ -3149,7 +3156,7 @@ export default function CompactInteractiveTwin({
 
       {/* BẢNG THÔNG SỐ NỔI KHI NHẤN VÀO TẤM PIN / HỘP ĐIỆN / MẶT TRỜI NOAA */}
       {selectedPanel && (
-        <div className="absolute inset-x-2 sm:inset-x-auto sm:right-4 top-14 sm:top-4 z-20 sm:w-[410px] max-h-[calc(100%-64px)] overflow-y-auto bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-zinc-300 dark:border-slate-700 rounded-sm shadow-2xl p-3 sm:p-3.5 space-y-2.5 animate-in fade-in slide-in-from-right-4 duration-300">
+        <div className="absolute inset-x-2 sm:inset-x-auto sm:right-4 top-14 sm:top-4 z-20 sm:w-[410px] max-h-[calc(100%-76px)] overflow-y-auto bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-zinc-300 dark:border-slate-700 rounded-sm shadow-2xl p-3 sm:p-3.5 space-y-2.5 animate-in fade-in slide-in-from-right-4 duration-300">
           <div className="flex items-center justify-between border-b border-zinc-200 dark:border-slate-800 pb-2">
             <h3 className="text-xs sm:text-sm font-bold text-zinc-900 dark:text-white">
               {selectedPanel === 'tracker'

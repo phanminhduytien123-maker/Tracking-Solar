@@ -205,6 +205,22 @@ export default function App() {
     });
   };
 
+  // Khóa cuộn trang ở chế độ 3D Compact để toàn bộ khung cảnh và thanh điều khiển luôn nằm gọn trong màn hình
+  useEffect(() => {
+    if (compactMode) {
+      window.scrollTo(0, 0);
+      document.documentElement.style.overflow = 'hidden';
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.documentElement.style.overflow = '';
+      document.body.style.overflow = '';
+    }
+    return () => {
+      document.documentElement.style.overflow = '';
+      document.body.style.overflow = '';
+    };
+  }, [compactMode]);
+
   // Exclusive mobile navigation handlers (tắt hết modal đang mở & đồng bộ tab active)
   const handleMobileSelectOverview = () => {
     closeAllModals();
@@ -1277,7 +1293,13 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen text-zinc-900 flex flex-col justify-between selection:bg-blue-100 selection:text-blue-900 font-sans relative overflow-x-clip">
+    <div
+      className={`${
+        compactMode
+          ? 'h-screen h-dvh max-h-dvh overflow-hidden'
+          : 'min-h-screen'
+      } text-zinc-900 flex flex-col justify-between selection:bg-blue-100 selection:text-blue-900 font-sans relative overflow-x-clip`}
+    >
 
       {/* 0. DYNAMIC ATMOSPHERIC WEATHER BACKGROUND (REALTIME) */}
       <WeatherBackground 
@@ -1287,14 +1309,14 @@ export default function App() {
 
       {/* BANNER ĐỎ CỐ ĐỊNH KHI DỮ LIỆU LÀ GIẢ LẬP */}
       {(dataSource === 'mock' || telemetry?.system?.isMock || telemetry?.system?.source === 'mock') && (
-        <div className="bg-red-700 text-white text-xs sm:text-sm font-semibold py-2 px-4 text-center sticky top-0 z-50 border-b border-red-800">
+        <div className="shrink-0 bg-red-700 text-white text-xs sm:text-sm font-semibold py-2 px-4 text-center sticky top-0 z-50 border-b border-red-800">
           Dữ liệu giả lập, không phải số đo thật từ firmware (Không cộng dồn sản lượng hay % Gain vào thống kê lịch sử)
         </div>
       )}
 
       {/* CẢNH BÁO VÀNG KHI THIẾU CỜ SOURCE TỪ FIRMWARE */}
       {dataSource === 'firebase' && !telemetry?.system?.isMock && telemetry?.system?.source === 'unknown' && telemetry?.system?.online && (
-        <div className="bg-amber-600 text-white text-xs sm:text-sm font-semibold py-1.5 px-4 text-center sticky top-0 z-50 border-b border-amber-700">
+        <div className="shrink-0 bg-amber-600 text-white text-xs sm:text-sm font-semibold py-1.5 px-4 text-center sticky top-0 z-50 border-b border-amber-700">
           Nguồn dữ liệu: Chưa rõ (Gói tin từ Firebase thiếu cờ xác nhận 'device')
         </div>
       )}
@@ -1320,13 +1342,13 @@ export default function App() {
       />
 
       {/* 2. MAIN STREAMLINED DASHBOARD (CHUYỂN CẢNH MƯỢT MÀ GIỮA CHẾ ĐỘ TIÊU CHUẨN & MODE COMPACT 3D) */}
-      <main className="w-full flex-1 relative z-10 overflow-hidden grid grid-cols-1">
+      <main className={`w-full flex-1 min-h-0 relative z-10 overflow-hidden grid grid-cols-1 ${compactMode ? 'pb-[60px] sm:pb-0' : ''}`}>
         {/* LỚP 1: CHẾ ĐỘ BÌNH THƯỜNG HIỆN TẠI (GIỮ NGUYÊN 100%) */}
         <div
           aria-hidden={compactMode}
           className={`col-start-1 row-start-1 max-w-7xl mx-auto w-full px-3 sm:px-6 pt-3 sm:pt-4 pb-4 sm:pb-6 space-y-4 transition-all duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] origin-top ${
             compactMode
-              ? 'opacity-0 scale-[0.96] -translate-y-4 blur-[4px] pointer-events-none select-none max-h-[calc(100vh-115px)] overflow-hidden'
+              ? 'opacity-0 scale-[0.96] -translate-y-4 blur-[4px] pointer-events-none select-none h-full max-h-full overflow-hidden'
               : 'opacity-100 scale-100 translate-y-0 blur-0 pointer-events-auto'
           }`}
         >
@@ -1370,10 +1392,10 @@ export default function App() {
         {(hasOpenedCompact || compactMode) && (
           <div
             aria-hidden={!compactMode}
-            className={`col-start-1 row-start-1 w-full transition-all duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] origin-center ${
+            className={`col-start-1 row-start-1 w-full h-full min-h-0 transition-all duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] origin-center ${
               compactMode
                 ? 'opacity-100 scale-100 translate-y-0 blur-0 pointer-events-auto'
-                : 'opacity-0 scale-[1.04] translate-y-4 blur-[6px] pointer-events-none select-none'
+                : 'opacity-0 scale-[1.04] translate-y-4 blur-[6px] pointer-events-none select-none max-h-full overflow-hidden'
             }`}
           >
             <CompactInteractiveTwin
@@ -1474,7 +1496,7 @@ export default function App() {
       />
 
       {/* 4. FOOTER */}
-      <footer className={`${compactMode ? 'hidden sm:block' : ''} border-t border-zinc-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md pt-3 pb-24 sm:py-3 px-4 sm:px-6 text-xs text-zinc-600 dark:text-slate-300 relative z-10 transition-colors`}>
+      <footer className={`${compactMode ? 'hidden' : ''} border-t border-zinc-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md pt-3 pb-24 sm:py-3 px-4 sm:px-6 text-xs text-zinc-600 dark:text-slate-300 relative z-10 transition-colors`}>
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
           <div>
             <span className="font-semibold text-zinc-900 dark:text-white">SVTH 1: PHAN MINH DUY TIẾN - SVTH 2: VÕ HỒNG PHÁT</span>
@@ -1498,7 +1520,7 @@ export default function App() {
       />
 
       {/* 6. DISCRETE WEATHER PRESET DEMO PILL & DARK/LIGHT MODE TOGGLE & COMPACT MODE SWITCH (Bottom Right corner) */}
-      <div className="fixed bottom-4 right-4 z-40 hidden sm:flex items-center gap-2">
+      <div className={`fixed ${compactMode ? 'bottom-3 right-3' : 'bottom-4 right-4'} z-40 hidden sm:flex items-center gap-2`}>
         {showWeatherSwitcher ? (
           <div className="p-1.5 rounded-lg bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-zinc-300 dark:border-slate-700 shadow-xl flex items-center gap-1 animate-in fade-in duration-150">
             <button
