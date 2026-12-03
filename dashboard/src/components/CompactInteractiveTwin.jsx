@@ -1918,9 +1918,9 @@ export default function CompactInteractiveTwin({
       boxGroup.add(antWhip);
     });
 
-    // Nút nhấn nguồn kim loại có vòng LED màu xanh lá phát sáng đặt ở mặt sau (-Z)
-    const btnPosX = -0.38;
-    const btnPosY = boxH * 0.34;
+    // Nút nhấn nguồn kim loại có vòng LED màu xanh lá phát sáng đặt chếch lên phía trên-trái của mặt sau (-Z)
+    const btnPosX = 0.36;
+    const btnPosY = boxH * 0.56;
     const btnOuter = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.080, 0.036, 24), aluFrameMat);
     btnOuter.rotation.x = Math.PI / 2;
     btnOuter.position.set(btnPosX, btnPosY, -boxD / 2 - 0.012);
@@ -2203,9 +2203,9 @@ export default function CompactInteractiveTwin({
     });
 
     const psuGroup = new THREE.Group();
-    // Xoay nguồn tổ ong 90 độ (-Math.PI / 2) để đầu domino hướng ra trước (+Z) và treo lơ lửng khỏi mặt đất (y = 0.14)
+    // Quay nguồn tổ ong 180 độ lại (Math.PI / 2) để đầu domino hướng về mặt sau (-Z) và vẫn treo lơ lửng khỏi mặt đất (y = 0.14)
     psuGroup.position.set(0.28, 0.14, 0.05);
-    psuGroup.rotation.y = -Math.PI / 2;
+    psuGroup.rotation.y = Math.PI / 2;
     scene.add(psuGroup);
 
     // Vỏ kim loại đục lỗ tổ ong của Nguồn 12V
@@ -2258,32 +2258,32 @@ export default function CompactInteractiveTwin({
     psuLed.position.set(0.615, 0.10, -0.25);
     psuGroup.add(psuLed);
 
-    // Cụm Bình Ắc quy 12V đặt dọc (xoay 90 độ) bên cạnh/dưới tủ điện để nhận dòng sạc từ mạch sạc PWM
+    // Cụm Bình Ắc quy 12V phóng to hơn và đưa vào chính giữa ô khung nhôm bên phải để nhận dòng sạc từ mạch PWM
     const batteryGroup = new THREE.Group();
-    batteryGroup.position.set(1.56, 0.02, -0.45);
+    batteryGroup.position.set(1.58, 0.02, 0.0);
     batteryGroup.rotation.y = Math.PI / 2;
     scene.add(batteryGroup);
 
     const batBody = new THREE.Mesh(
-      new RoundedBoxGeometry(0.76, 0.48, 0.46, 2, 0.015),
+      new RoundedBoxGeometry(1.16, 0.68, 0.66, 2, 0.018),
       matteBlackPrintMat
     );
-    batBody.position.set(0, 0.24, 0);
+    batBody.position.set(0, 0.34, 0);
     batBody.castShadow = true;
     batteryGroup.add(batBody);
 
     const batCap = new THREE.Mesh(
-      new RoundedBoxGeometry(0.78, 0.06, 0.48, 2, 0.01),
+      new RoundedBoxGeometry(1.19, 0.075, 0.69, 2, 0.012),
       pcbBlueMat
     );
-    batCap.position.set(0, 0.49, 0);
+    batCap.position.set(0, 0.695, 0);
     batteryGroup.add(batCap);
 
     // Cọc dương (+) đỏ và Cọc âm (-) đen của Ắc quy
-    const termPos = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.06, 16), wireRedMat);
-    termPos.position.set(-0.24, 0.54, 0.10);
-    const termNeg = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.06, 16), blackAnodizedMat);
-    termNeg.position.set(0.24, 0.54, 0.10);
+    const termPos = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.075, 16), wireRedMat);
+    termPos.position.set(-0.38, 0.76, 0.16);
+    const termNeg = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.075, 16), blackAnodizedMat);
+    termNeg.position.set(0.38, 0.76, 0.16);
     batteryGroup.add(termPos, termNeg);
 
     // =========================================================================
@@ -2580,16 +2580,17 @@ export default function CompactInteractiveTwin({
       'solar_static'
     );
 
-    // A4. Mạch kín 2 dây (Dương Đỏ + và Âm Đen -) giữa Mạch sạc Solar PWM (qua 1 lỗ đáy hộp) và Bình Ắc quy 12V:
+    // A4. Mạch kín 2 dây (Dương Đỏ + và Âm Đen -) giữa Mạch sạc Solar PWM (qua 1 lỗ đáy hộp) và Bình Ắc quy 12V ở giữa ô khung:
     createAnimatedFlowPath(
       scene,
       [
         new THREE.Vector3(cableHoleX + 0.02, cableHoleY + 0.16, cableHoleZ - 0.05),
         new THREE.Vector3(cableHoleX + 0.02, cableHoleY - 0.08, cableHoleZ - 0.05),
-        new THREE.Vector3(-0.25, frameY - 0.12, -0.66),
-        new THREE.Vector3(0.88, frameY - 0.08, -0.64),
-        new THREE.Vector3(1.18, frameY + 0.08, -0.38),
-        new THREE.Vector3(1.66, 0.56, -0.21)           // Cọc Dương (+) màu đỏ của Bình Ắc quy 12V
+        new THREE.Vector3(-0.25, frameY - 0.14, -0.70),
+        new THREE.Vector3(0.88, frameY - 0.12, -0.66),
+        new THREE.Vector3(1.16, frameY - 0.12, -0.45),
+        new THREE.Vector3(1.18, 0.79, 0.12),
+        new THREE.Vector3(1.74, 0.78, 0.38)            // Cọc Dương (+) màu đỏ của Bình Ắc quy 12V lớn ở giữa
       ],
       0xdc2626, // Dây Dương (+) màu đỏ
       0x22c55e,
@@ -2602,9 +2603,10 @@ export default function CompactInteractiveTwin({
     createAnimatedFlowPath(
       scene,
       [
-        new THREE.Vector3(1.66, 0.56, -0.69),          // Cọc Âm (-) màu đen của Bình Ắc quy 12V
-        new THREE.Vector3(0.88, frameY - 0.10, -0.70),
-        new THREE.Vector3(-0.28, frameY - 0.14, -0.72),
+        new THREE.Vector3(1.74, 0.78, -0.38),           // Cọc Âm (-) màu đen của Bình Ắc quy 12V lớn ở giữa
+        new THREE.Vector3(1.18, 0.79, -0.44),
+        new THREE.Vector3(1.16, frameY - 0.14, -0.68),
+        new THREE.Vector3(-0.28, frameY - 0.15, -0.74),
         new THREE.Vector3(cableHoleX + 0.04, cableHoleY - 0.08, cableHoleZ - 0.04),
         new THREE.Vector3(cableHoleX + 0.04, cableHoleY + 0.16, cableHoleZ - 0.04)
       ],
@@ -2617,15 +2619,15 @@ export default function CompactInteractiveTwin({
     );
 
     // --- B. TƯƠNG TÁC NỘI BỘ TRONG TỦ ĐIỆN & NGUỒN TỔ ONG 12V TREO DƯỚI GẦM ---
-    // B0. Mạch 2 dây (V+ đỏ và V- đen) từ domino mặt trước Nguồn Tổ Ong 12V xoay 90° -> qua 1 lỗ đáy hộp lên Driver & Hệ thống
+    // B0. Mạch 2 dây (V+ đỏ và V- đen) từ domino mặt sau Nguồn Tổ Ong 12V đã quay 180° -> qua 1 lỗ đáy hộp lên Driver & Hệ thống
     createAnimatedFlowPath(
       scene,
       [
-        new THREE.Vector3(0.13, 0.24, 0.64),            // Cọc V+ trên domino Nguồn tổ ong (đã xoay 90° hướng +Z)
-        new THREE.Vector3(0.05, 0.22, 0.72),
-        new THREE.Vector3(-0.28, 0.22, 0.48),
-        new THREE.Vector3(cableHoleX + 0.03, cableHoleY - 0.05, cableHoleZ + 0.04),
-        new THREE.Vector3(cableHoleX + 0.03, cableHoleY + 0.18, cableHoleZ + 0.04)
+        new THREE.Vector3(0.13, 0.24, -0.54),           // Cọc V+ trên domino Nguồn tổ ong (đã quay 180° hướng -Z)
+        new THREE.Vector3(0.05, 0.22, -0.64),
+        new THREE.Vector3(-0.28, 0.22, -0.42),
+        new THREE.Vector3(cableHoleX + 0.03, cableHoleY - 0.05, cableHoleZ - 0.02),
+        new THREE.Vector3(cableHoleX + 0.03, cableHoleY + 0.18, cableHoleZ - 0.02)
       ],
       0xdc2626, // Dây Dương (+) màu đỏ từ nguồn tổ ong 12V
       0xf43f5e,
@@ -2638,11 +2640,11 @@ export default function CompactInteractiveTwin({
     createAnimatedFlowPath(
       scene,
       [
-        new THREE.Vector3(cableHoleX + 0.05, cableHoleY + 0.18, cableHoleZ + 0.02),
-        new THREE.Vector3(cableHoleX + 0.05, cableHoleY - 0.05, cableHoleZ + 0.02),
-        new THREE.Vector3(-0.24, 0.20, 0.52),
-        new THREE.Vector3(0.10, 0.20, 0.74),
-        new THREE.Vector3(0.205, 0.24, 0.64)            // Về cọc V- (COM) trên domino Nguồn tổ ong 12V
+        new THREE.Vector3(cableHoleX + 0.05, cableHoleY + 0.18, cableHoleZ - 0.03),
+        new THREE.Vector3(cableHoleX + 0.05, cableHoleY - 0.05, cableHoleZ - 0.03),
+        new THREE.Vector3(-0.24, 0.20, -0.46),
+        new THREE.Vector3(0.10, 0.20, -0.66),
+        new THREE.Vector3(0.205, 0.24, -0.54)           // Về cọc V- (COM) trên domino Nguồn tổ ong 12V
       ],
       0x18181b, // Dây Âm (-) màu đen về nguồn tổ ong 12V
       0x38bdf8,
