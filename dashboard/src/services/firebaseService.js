@@ -8,6 +8,19 @@ export const LIVE_PUSH_INTERVAL_MS = 1000; // Tạm: Chu kỳ đẩy trực ti�
 export const STALE_THRESHOLD_MS = 25000; // 25 giây (chống chập chờn khi mạng WiFi jitter) -> Dữ liệu bắt đầu CŨ
 export const DISCONNECT_THRESHOLD_MS = 60000; // 60 giây không có gói tin mới -> MẤT KẾT NỐI
 
+export function resolveWeatherNote(existingNote, trkWh, staWh, gainPercent, paperGainPercent) {
+  const hasMeasuredData = (
+    Number(trkWh || 0) > 0 ||
+    Number(staWh || 0) > 0 ||
+    (paperGainPercent !== null && paperGainPercent !== undefined)
+  );
+  const isLowGain = hasMeasuredData && (
+    Number(gainPercent) < 20.0 ||
+    (paperGainPercent !== null && paperGainPercent !== undefined && Number(paperGainPercent) < 15.0)
+  );
+  return isLowGain ? 'Nhiều mây' : (existingNote || 'Bình thường');
+}
+
 /**
  * Quy đổi điện áp ắc quy chì 12V sang phần trăm dung lượng (%) theo đường cong nội suy từng đoạn.
  */
@@ -696,6 +709,7 @@ export class FirebaseSolarService {
           isc_sta: dayInfo.maxIscSta > 0 ? parseFloat(dayInfo.maxIscSta.toFixed(2)) : (historyList[idx]?.isc_sta || 0),
           temp_trk: avgTempTrk,
           temp_sta: avgTempSta,
+          weather_note: resolveWeatherNote(historyList[idx]?.weather_note, trkWh, staWh, gain, paperGainPercent),
           sample_count: dayInfo.count
         };
       }
@@ -768,6 +782,9 @@ export class FirebaseSolarService {
           const diffKwh = parseFloat(((trkWh - staWh) / 1000).toFixed(3));
           const expectedStaWh = staWh;
           const gain = expectedStaWh > 0 ? parseFloat((((trkWh / expectedStaWh) - 1) * 100).toFixed(1)) : (c.gainPercent || 0);
+          const mergedPaper = (c.paperGainPercent !== undefined && c.paperGainPercent !== null)
+            ? c.paperGainPercent
+            : (item.paperGainPercent ?? null);
 
           return {
             ...item,
@@ -785,7 +802,7 @@ export class FirebaseSolarService {
             isc_sta: (c.isc_sta && c.isc_sta > 0) ? c.isc_sta : (item.isc_sta || 0),
             temp_trk: (c.temp_trk && c.temp_trk > 0) ? c.temp_trk : (item.temp_trk || 0),
             temp_sta: (c.temp_sta && c.temp_sta > 0) ? c.temp_sta : (item.temp_sta || 0),
-            weather_note: c.weather_note || item.weather_note || 'Bình thường',
+            weather_note: resolveWeatherNote(c.weather_note || item.weather_note, trkWh, staWh, gain, mergedPaper),
             severe_invalid: false,
             invalid_reasons: []
           };

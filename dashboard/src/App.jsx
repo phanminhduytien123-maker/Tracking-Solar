@@ -18,7 +18,7 @@ import {
   generateIntradayProfile
 } from './services/mockDataService';
 import { ESP32CommunicationService } from './services/esp32Service';
-import { FirebaseSolarService, getCleanZeroTelemetry } from './services/firebaseService';
+import { FirebaseSolarService, getCleanZeroTelemetry, resolveWeatherNote } from './services/firebaseService';
 import { fetchLiveWeather, getFallbackWeatherData, HCMC_COORDINATES } from './services/weatherService';
 import { checkUserLoginAllowedAsync } from './services/userService';
 import { Sun, Cloud, CloudRain, CloudLightning, Moon, Sparkles, MapPin } from 'lucide-react';
@@ -618,9 +618,22 @@ export default function App() {
                     const c = customMap.get(item.date);
                     const trkWh = (c.trackingWh !== undefined && c.trackingWh !== null) ? c.trackingWh : (item.trackingWh || 0);
                     const staWh = (c.staticWh !== undefined && c.staticWh !== null) ? c.staticWh : (item.staticWh || 0);
-                    return { ...item, ...c, trackingWh: trkWh, staticWh: staWh };
+                    const gain = staWh > 0 ? parseFloat((((trkWh / staWh) - 1) * 100).toFixed(1)) : (c.gainPercent ?? item.gainPercent ?? 0);
+                    const mergedPaper = (c.paperGainPercent !== undefined && c.paperGainPercent !== null)
+                      ? c.paperGainPercent
+                      : (item.paperGainPercent ?? null);
+                    return {
+                      ...item,
+                      ...c,
+                      trackingWh: trkWh,
+                      staticWh: staWh,
+                      weather_note: resolveWeatherNote(c.weather_note || item.weather_note, trkWh, staWh, gain, mergedPaper)
+                    };
                   }
-                  return item;
+                  return {
+                    ...item,
+                    weather_note: resolveWeatherNote(item.weather_note, item.trackingWh, item.staticWh, item.gainPercent, item.paperGainPercent ?? null)
+                  };
                 });
 
                 // Lọc bỏ sạch sẽ các ngày tháng 10, giữ từ 01/11 tới ngày mới nhất (bao gồm tháng 12+)
@@ -767,6 +780,7 @@ export default function App() {
           trackingWh: trkWh,
           staticWh: staWh,
           gainPercent: gain,
+          weather_note: resolveWeatherNote(today.weather_note, trkWh, staWh, gain, today.paperGainPercent ?? null),
           diffKwh,
           diffWh
         };
