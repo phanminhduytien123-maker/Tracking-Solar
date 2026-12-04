@@ -614,7 +614,7 @@ export class FirebaseSolarService {
         const hasRealTempSta = Number(rec.temp_sta) > 0;
         if (hasRealTempTrk) { acc.tempTrkSum += Number(rec.temp_trk); acc.tempTrkCount++; }
         if (hasRealTempSta) { acc.tempStaSum += Number(rec.temp_sta); acc.tempStaCount++; }
-        if ((!hasRealTempTrk || !hasRealTempSta) && hour >= 6 && hour < 18 && hasDaytimePowerOrIsc) {
+        if ((!hasRealTempTrk || !hasRealTempSta) && hour >= 6 && hour < 18 && (hasDaytimePowerOrIsc || Number(rec.rtc_temp) > 0)) {
           const { estTrk, estSta } = estimatePanelTempsFromTelemetry(rec);
           acc.estTempTrkSum += estTrk;
           acc.estTempStaSum += estSta;

@@ -416,7 +416,7 @@ export default function ChartsSection({
       tension: 0.25,
       pointRadius: 2.5,
       pointHoverRadius: 5,
-      spanGaps: false,
+      spanGaps: true,
       yAxisID: 'y_temp',
       order: 1
     },
@@ -431,7 +431,7 @@ export default function ChartsSection({
       tension: 0.25,
       pointRadius: 2,
       pointHoverRadius: 4,
-      spanGaps: false,
+      spanGaps: true,
       yAxisID: 'y_temp',
       order: 2
     }
@@ -449,7 +449,7 @@ export default function ChartsSection({
         tension: 0.25,
         pointRadius: 2.5,
         pointHoverRadius: 5,
-        spanGaps: false,
+        spanGaps: true,
         yAxisID: 'y_voc',
         order: 3
       },
@@ -464,7 +464,7 @@ export default function ChartsSection({
         tension: 0.25,
         pointRadius: 2,
         pointHoverRadius: 4,
-        spanGaps: false,
+        spanGaps: true,
         yAxisID: 'y_voc',
         order: 4
       }
