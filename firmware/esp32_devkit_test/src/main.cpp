@@ -32,7 +32,7 @@
 #include <esp_system.h>
 #include <float.h>
 
-#define CURRENT_FIRMWARE_VERSION "2.3.24"
+#define CURRENT_FIRMWARE_VERSION "2.3.25"
 #define MANUAL_SERIAL_TEST_MODE 0
 #define MANUAL_SERIAL_KEEP_WIFI 0
 
@@ -442,8 +442,9 @@ static const uint32_t EL_TRACK_BASE_SPEED_HZ   = 32000;
 static const uint32_t EL_TRACK_MIN_SPEED_HZ    = 22000;
 static const uint32_t EL_TRACK_MAX_SPEED_HZ    = 36000;
 static const uint32_t EL_TRACK_ACCEL_HZ_S      = 40000;
-static const uint32_t EL_HOME_FAST_SPEED_HZ    = 36000;
-static const uint32_t EL_HOME_RETRACT_SPEED_HZ = 32000;
+static const uint32_t EL_HOME_FAST_SPEED_HZ      = 28000;
+static const uint32_t EL_HOME_SOFT_APPROACH_HZ   = 10000;
+static const uint32_t EL_HOME_RETRACT_SPEED_HZ   = 32000;
 static const uint32_t EL_HOME_MED_SPEED_HZ     = 8000;
 static const uint32_t EL_HOME_CREEP_SPEED_HZ   = 2400;
 static const uint32_t EL_HOME_ACCEL_HZ_S       = 40000;
@@ -1067,6 +1068,11 @@ float getElevationEpsilon() {
 // 5. BỘ LỌC DEBOUNCE CHỐNG DỘI TIẾP ĐIỂM & CHỐNG NHIỄU XUNG BĂM DM556
 // -------------------------------------------------------------------------
 static portMUX_TYPE homeMux = portMUX_INITIALIZER_UNLOCKED;
+volatile uint32_t home2FallEdges = 0;
+
+void IRAM_ATTR isrHome2Falling() {
+  home2FallEdges++;
+}
 
 bool isHome1Triggered() {
   // Bộ lọc xung băm EMI công nghiệp: Đọc 30 mẫu liên tiếp cách nhau 500us (15ms)
@@ -1081,16 +1087,30 @@ bool isHome1Triggered() {
   return true;
 }
 
-bool isHome2Triggered() {
-  // CTHT 2 (Trục 2 Vít me): Lọc 15 mẫu x 200us = 3.0ms (chuẩn v2.3.4 nhạy và chính xác, không bỏ lỡ hành trình vít me)
-  if (digitalRead(M2_HOME_SW_PIN) != HOME_ACTIVE_LEVEL)
-    return false;
-  for (int i = 0; i < 15; i++) {
-    esp_rom_delay_us(200);
-    if (digitalRead(M2_HOME_SW_PIN) != HOME_ACTIVE_LEVEL)
-      return false;
+int readHome2LowCount(int samples = 16, int stepUs = 100) {
+  int lowCount = 0;
+  for (int i = 0; i < samples; i++) {
+    if (digitalRead(M2_HOME_SW_PIN) == HOME_ACTIVE_LEVEL)
+      lowCount++;
+    if (i + 1 < samples)
+      esp_rom_delay_us(stepUs);
   }
-  return true;
+  return lowCount;
+}
+
+bool isHome2Triggered() {
+  // CTHT 2 (Trục 2 Vít me): Kiểm tra nhanh 3 mẫu (cách 30us) tránh trả sai ngay ở mẫu đầu tiên nếu dính gai EMI HIGH,
+  // sau đó lọc đa số 16 mẫu x 100us (>= 11/16 mẫu LOW ~ 1.5ms) chịu được rung tiếp điểm & gai nhiễu DM556.
+  int quickLow = 0;
+  for (int i = 0; i < 3; i++) {
+    if (digitalRead(M2_HOME_SW_PIN) == HOME_ACTIVE_LEVEL)
+      quickLow++;
+    if (i < 2)
+      esp_rom_delay_us(30);
+  }
+  if (quickLow == 0)
+    return false;
+  return (readHome2LowCount(16, 100) >= 11);
 }
 
 // Đọc trực tiếp không trễ (phục vụ ngắt khẩn cấp hoặc rà chính xác)
@@ -4635,6 +4655,8 @@ bool homeAxisToSwitch(int axis) {
 
   const char *axisName =
       (axis == 1) ? "Truc 1 (Azimuth)" : "Truc 2 (Elevation)";
+  const bool wasHomedBefore = (axis == 1) ? homedAz : homedEl;
+  const int32_t startEncBefore = (axis == 1) ? getEncoderCount1() : getEncoderCount2();
   if (axis == 1) {
     stateM1 = STATE_AUTO_HOMING;
     homedAz = false;
@@ -4698,9 +4720,35 @@ bool homeAxisToSwitch(int axis) {
   uint32_t creepSpd = (axis == 1) ? 150 : EL_HOME_CREEP_SPEED_HZ;
   int32_t retractExtra1 = (axis == 1) ? 200 : (int32_t)(100.0f * getPulsesPerCountEl());
   int32_t retractExtra2 = (axis == 1) ? 100 : (int32_t)(50.0f * getPulsesPerCountEl());
-  uint32_t timeoutTouch1 = (axis == 1) ? 45000 : 85000;
-  // Giới hạn số bước tối đa cho phép khi Homing (Trục 1: 48,000 bước ~225°; Trục 2: 62,000 counts vít me)
-  const int32_t maxHomeSteps = (axis == 1) ? 48000 : (int32_t)(62000.0f * getPulsesPerCountEl());
+  uint32_t timeoutTouch1 = (axis == 1) ? 45000 : 120000;
+  // Giới hạn số bước tối đa cho phép khi Homing (Trục 1: 48,000 bước ~225°; Trục 2: 60,000 counts vít me)
+  const int32_t maxHomeSteps = (axis == 1) ? 48000 : (int32_t)(60000.0f * getPulsesPerCountEl());
+
+  // Kiểm tra chốt CTHT 2 khi motor tạm dừng 35ms (triệt tiêu EMI STEP/DM556) nếu ISR bắt được >= 4 cạnh xuống FALLING
+  uint32_t lastSilentCheckMs = millis();
+  auto checkHome2SilentBurst = [&](uint32_t resumeSpd, bool &didPauseCheck) -> bool {
+    didPauseCheck = false;
+    if (axis != 2 || home2FallEdges < 4 || (millis() - lastSilentCheckMs < 350)) {
+      return false;
+    }
+    s->forceStop();
+    uint32_t tPause = millis();
+    while ((millis() - tPause < 35) || (s->isRunning() && (millis() - tPause < 120))) {
+      if (checkCancel())
+        return false;
+      delay(5);
+    }
+    home2FallEdges = 0;
+    lastSilentCheckMs = millis();
+    if (isHome2Triggered()) {
+      return true;
+    }
+    didPauseCheck = true;
+    s->setSpeedInHz(resumeSpd);
+    s->setAcceleration(homeAccel);
+    s->runBackward();
+    return false;
+  };
 
   // BƯỚC 0: NẾU ĐANG CHẠM HOME TỪ TRƯỚC -> LÙI RA XA ĐỂ NHẢ SWITCH
   if (isTriggered()) {
@@ -4776,6 +4824,9 @@ bool homeAxisToSwitch(int axis) {
   uint32_t lastStallCheck1Ms = millis();
   int32_t lastStallSteps1 = touch1StartSteps;
   int32_t lastStallEnc1 = getEncoderCount2();
+  bool softApproachActive = false;
+  home2FallEdges = 0;
+  lastSilentCheckMs = millis();
   s->setSpeedInHz(fastSpd);
   s->setAcceleration(homeAccel);
   s->runBackward();
@@ -4791,6 +4842,25 @@ bool homeAxisToSwitch(int axis) {
       Serial.printf(
           "\n>> [GIOI HAN BUOC HOMING %s] Da chay %ld buoc (> %ld buoc) ma chua cham CTHT -> DUNG KHAN CAP BAO VE CO KHI!\n",
           axisName, (long)traveledSteps1, (long)maxHomeSteps);
+      requestTelemetryPrint();
+      return false;
+    }
+    // Giảm tốc êm vùng cận CTHT 2 (dưới 4,500 counts cuối) khi đã biết tọa độ để giảm EMI & rung lẫy
+    int32_t curEnc2Now = (axis == 2) ? getEncoderCount2() : 0;
+    if (axis == 2 && wasHomedBefore && startEncBefore > 3000 && !softApproachActive && curEnc2Now <= 4500) {
+      s->setSpeedInHz(EL_HOME_SOFT_APPROACH_HZ);
+      s->applySpeedAcceleration();
+      softApproachActive = true;
+      Serial.printf(">> [SOFT APPROACH TRUC 2] Can CTHT 2 (Enc2=%ld) -> Ha toc ve %lu Hz!\n",
+                    (long)curEnc2Now, (unsigned long)EL_HOME_SOFT_APPROACH_HZ);
+    }
+    // Khóa cứng chống bung trục 2 nếu đã biết tọa độ mà lùi quá mốc 0 quá -900 counts (~3mm) vẫn chưa thấy CTHT 2
+    if (axis == 2 && wasHomedBefore && curEnc2Now <= -900) {
+      s->forceStop();
+      stateM1 = STATE_IDLE;
+      stateM2 = STATE_IDLE;
+      Serial.printf("\n>> [CHONG BUNG TRUC 2] Enc2=%ld (<= -900) qua moc 0 ma khong nhan CTHT 2 -> DUNG KHAN CAP!\n",
+                    (long)curEnc2Now);
       requestTelemetryPrint();
       return false;
     }
@@ -4824,6 +4894,18 @@ bool homeAxisToSwitch(int axis) {
       requestTelemetryPrint();
       return false;
     }
+    bool pausedSilent1 = false;
+    if (checkHome2SilentBurst(softApproachActive ? EL_HOME_SOFT_APPROACH_HZ : fastSpd, pausedSilent1)) {
+      updateHardwareEncoders();
+      break;
+    }
+    if (userCancelled)
+      return false;
+    if (pausedSilent1) {
+      lastStallCheck1Ms = millis();
+      lastStallSteps1 = s->getCurrentPosition();
+      lastStallEnc1 = getEncoderCount2();
+    }
     if (isTriggered()) {
       if (confirmStaticTouch(150)) {
         updateHardwareEncoders();
@@ -4842,7 +4924,7 @@ bool homeAxisToSwitch(int axis) {
       lastStallCheck1Ms = millis();
       lastStallSteps1 = s->getCurrentPosition();
       lastStallEnc1 = getEncoderCount2();
-      s->setSpeedInHz(fastSpd);
+      s->setSpeedInHz(softApproachActive ? EL_HOME_SOFT_APPROACH_HZ : fastSpd);
       s->setAcceleration(homeAccel);
       s->runBackward();
     }
@@ -4912,6 +4994,8 @@ bool homeAxisToSwitch(int axis) {
       ">> [%s HOMING 2/3] Dang tiep can lan 2 toc do vua (%lu Hz)...\n",
       axisName, (unsigned long)medSpd);
   uint32_t tApproach2 = millis();
+  home2FallEdges = 0;
+  lastSilentCheckMs = millis();
   s->setSpeedInHz(medSpd);
   s->setAcceleration(homeAccel);
   s->runBackward();
@@ -4928,6 +5012,13 @@ bool homeAxisToSwitch(int axis) {
           axisName);
       return false;
     }
+    bool pausedSilent2 = false;
+    if (checkHome2SilentBurst(medSpd, pausedSilent2)) {
+      updateHardwareEncoders();
+      break;
+    }
+    if (userCancelled)
+      return false;
     if (isTriggered()) {
       if (confirmStaticTouch(100)) {
         updateHardwareEncoders();
@@ -5004,6 +5095,8 @@ bool homeAxisToSwitch(int axis) {
       ">> [%s HOMING 3/3] Dang ra sieu cham chot goc tuyet doi (%lu Hz)...\n",
       axisName, (unsigned long)creepSpd);
   uint32_t tCreepStart = millis();
+  home2FallEdges = 0;
+  lastSilentCheckMs = millis();
   s->setSpeedInHz(creepSpd);
   s->setAcceleration(homeAccel);
   s->runBackward();
@@ -5020,6 +5113,13 @@ bool homeAxisToSwitch(int axis) {
           axisName);
       return false;
     }
+    bool pausedSilent3 = false;
+    if (checkHome2SilentBurst(creepSpd, pausedSilent3)) {
+      updateHardwareEncoders();
+      break;
+    }
+    if (userCancelled)
+      return false;
     if (isTriggered()) {
       if (confirmStaticTouch(100)) {
         updateHardwareEncoders();
@@ -5476,6 +5576,7 @@ void setup() {
   // 2. Cấu hình Công tắc hành trình Home
   pinMode(M1_HOME_SW_PIN, INPUT_PULLUP);
   pinMode(M2_HOME_SW_PIN, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(M2_HOME_SW_PIN), isrHome2Falling, FALLING);
 
   // 3. Cấu hình chân Encoder và khởi tạo bộ đếm phần cứng PCNT 4X với Glitch
   // Filter
@@ -5927,6 +6028,32 @@ void setup() {
     autoOpticalTracking = false;
     systemFsmState = FSM_STATE_LIGHT_SLEEP;
     Serial.printf("\n>> [NIGHT SAFE RECOVERY] Reset (%d) trong gio ngu dem -> Khoi phuc toa do RTC RAM (AzCnt=%ld, ElCnt=%ld) & tiep tuc NGU DONG AN TOAN (Khong quay motor giua dem)!\n",
+                  (int)rstReason, (long)prevSavedEnc1, (long)prevSavedEnc2);
+  } else if (isNightBoot && !disableNightSleep && hadValidRtcMagic &&
+             prevSavedSleeping == 1 && prevSavedHomed == 0 &&
+             rstReason == ESP_RST_SW &&
+             prevSavedEnc1 >= -50 && prevSavedEnc1 <= 4000 &&
+             prevSavedEnc2 >= -6000 && prevSavedEnc2 <= (EL_SCREW_MAX_COUNTS + 1000)) {
+    resetEncoder1(prevSavedEnc1);
+    resetEncoder2(prevSavedEnc2);
+    if (stepper1) {
+      int32_t s1Pos = (int32_t)((float)prevSavedEnc1 * getPulsesPerCount());
+      stepper1->forceStopAndNewPosition(s1Pos);
+    }
+    if (stepper2) {
+      int32_t s2Pos = (int32_t)((float)abs(prevSavedEnc2) * getPulsesPerCountEl());
+      stepper2->forceStopAndNewPosition(s2Pos);
+    }
+    homedAz = true;
+    homedEl = false;
+    systemHomed = false;
+    homingFault = true;
+    stallFaultM1 = false;
+    stallFaultM2 = false;
+    currentTrackSource = TRACK_SRC_OFF;
+    autoOpticalTracking = false;
+    systemFsmState = FSM_STATE_LIGHT_SLEEP;
+    Serial.printf("\n>> [NIGHT OTA FAULT GUARD] SW Reset (%d) trong gio ngu khi dang SLEEP/FAULT -> Giu nguyen toa do (AzCnt=%ld, ElCnt=%ld) & NGU DONG AN TOAN (Khong chay Homing ban dem)!\n",
                   (int)rstReason, (long)prevSavedEnc1, (long)prevSavedEnc2);
   } else {
     Serial.println("\n=======================================================");
