@@ -164,15 +164,15 @@ function calculateNoaaSolarPosition(dateObj, latDeg = 10.78816, lonDeg = 106.666
  * - Phải (+X) = NAM (180° — phía ngoài ban công tấm cố định)
  * - Dưới (+Z) = TÂY (270°)
  */
-const SUN_ARC_SOUTH_OFFSET = 1.8;
+const TRACKER_RAY_ORIGIN = new THREE.Vector3(-2.05, 2.68, 0);
 
-function noaaTo3DPosition(azimuthDeg, elevationDeg, radius = 9.2) {
+function noaaTo3DPosition(azimuthDeg, elevationDeg, radius = 7.8) {
   const azRad = THREE.MathUtils.degToRad(azimuthDeg);
   const elRad = THREE.MathUtils.degToRad(Math.max(0, elevationDeg));
   const horizRadius = radius * Math.cos(elRad);
-  const x = SUN_ARC_SOUTH_OFFSET - horizRadius * Math.cos(azRad);
-  const y = radius * Math.sin(elRad) + 0.35;
-  const z = -horizRadius * Math.sin(azRad);
+  const x = TRACKER_RAY_ORIGIN.x - horizRadius * Math.cos(azRad);
+  const y = TRACKER_RAY_ORIGIN.y + radius * Math.sin(elRad);
+  const z = TRACKER_RAY_ORIGIN.z - horizRadius * Math.sin(azRad);
   return new THREE.Vector3(x, y, z);
 }
 
@@ -628,10 +628,10 @@ function createBearingEarGeometry() {
 }
 
 // Góc nhìn tổng quan mặc định, bán kính Mặt trời NOAA & các preset quan sát môi trường sân thượng
-const SUN_ORBIT_RADIUS = 9.2;
-const DEFAULT_CAM_POS = new THREE.Vector3(-13.2, 8.8, 11.2);
+const SUN_ORBIT_RADIUS = 7.8;
+const DEFAULT_CAM_POS = new THREE.Vector3(-13.8, 9.4, 11.8);
 const INTRO_CAM_POS = new THREE.Vector3(-16.8, 12.2, 14.8);
-const DEFAULT_LOOK_AT = new THREE.Vector3(0.8, 3.0, 0.0);
+const DEFAULT_LOOK_AT = new THREE.Vector3(0.3, 3.2, 0.0);
 
 const CAMERA_PRESETS = {
   overview: {
@@ -800,7 +800,7 @@ export default function CompactInteractiveTwin({
 
     const posAttr = sunRayLine.geometry.attributes.position;
     posAttr.setXYZ(0, sunPos.x, sunPos.y, sunPos.z);
-    posAttr.setXYZ(1, -2.05, 2.68, 0);
+    posAttr.setXYZ(1, TRACKER_RAY_ORIGIN.x, TRACKER_RAY_ORIGIN.y, TRACKER_RAY_ORIGIN.z);
     posAttr.needsUpdate = true;
     sunRayLine.computeLineDistances();
 
@@ -1168,7 +1168,7 @@ export default function CompactInteractiveTwin({
 
     const rayGeom = new THREE.BufferGeometry().setFromPoints([
       initSunPos,
-      new THREE.Vector3(-2.05, 2.68, 0)
+      TRACKER_RAY_ORIGIN.clone()
     ]);
     const sunRayLine = new THREE.Line(
       rayGeom,

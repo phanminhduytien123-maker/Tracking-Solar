@@ -101,14 +101,14 @@ export function getCompassDirectionName(deg) {
   return 'Tây Bắc';
 }
 
-const EL_SCREW_COUNTS = [0, 20275, 44349, 54001, 66174];
-const EL_SCREW_TILTS = [60.0, 30.0, 0.0, -12.0, -30.0];
+const EL_SCREW_COUNTS = [0, 18690, 40629, 49125, 57620];
+const EL_SCREW_TILTS = [55.0, 27.5, 0.0, -7.5, -15.0];
 
 /**
- * Quy đổi encoder Trục 2 (vít me bước 8) và góc nâng epsilon sang góc nghiêng có dấu (°):
- * - +60.0° = nghiêng hết mức về phía sáng (+X / Nam khi φ = 0°), chạm CTHT 2 (Cnt = 0)
- * -   0.0° = nằm ngang phẳng Zenith (Cnt = 44349, ε = 90.0°)
- * - -30.0° = nghiêng về phía chiều (-X), chạm giới hạn mềm dưới (Cnt = 66174)
+ * Quy đổi encoder Trục 2 (vít me bước 8, hiệu chỉnh v2.3.24) và góc nâng epsilon sang góc nghiêng có dấu (°):
+ * - +55.0° = nghiêng hết mức về phía sáng (+X / Nam khi φ = 0°), chạm CTHT 2 (Cnt = 0)
+ * -   0.0° = nằm ngang phẳng Zenith (Cnt = 40629, ε = 90.0°)
+ * - -15.0° = nghiêng về phía chiều (-X), chạm giới hạn hành trình an toàn (Cnt = 57620)
  */
 export function computeSignedTiltFromTelemetry(elEncoder, epsAngle) {
   const hasEps = epsAngle !== null && epsAngle !== undefined && !isNaN(Number(epsAngle));
@@ -140,7 +140,7 @@ export function computeSignedTiltFromTelemetry(elEncoder, epsAngle) {
   }
 
   if (hasEps) {
-    return Math.max(-30.0, Math.min(60.0, 90.0 - epsNum));
+    return Math.max(-15.0, Math.min(55.0, 90.0 - epsNum));
   }
 
   return 0.0;
