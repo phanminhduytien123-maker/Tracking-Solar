@@ -2171,6 +2171,23 @@ void handleSerialCommands() {
   }
 }
 
+// Helper kết nối Wi-Fi luân phiên giữa mạng chính (WIFI_SSID) và mạng dự phòng 4G (WIFI_BACKUP_SSID)
+static bool esp2WifiUseBackup = false;
+static const char* startEsp2WiFiAttempt(bool preferPrimary) {
+  const char *backupSsid = WIFI_BACKUP_SSID;
+  const char *backupPass = WIFI_BACKUP_PASSWORD;
+  bool hasBackup = (backupSsid[0] != '\0');
+  if (!hasBackup || preferPrimary) {
+    esp2WifiUseBackup = false;
+  } else {
+    esp2WifiUseBackup = !esp2WifiUseBackup;
+  }
+  const char *targetSsid = (hasBackup && esp2WifiUseBackup) ? backupSsid : WIFI_SSID;
+  const char *targetPass = (hasBackup && esp2WifiUseBackup) ? backupPass : WIFI_PASSWORD;
+  WiFi.begin(targetSsid, targetPass);
+  return targetSsid;
+}
+
 // -------------------------------------------------------------------------
 // 10. SETUP & LOOP CHÍNH
 // -------------------------------------------------------------------------
@@ -2236,12 +2253,22 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.setSleep(false);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  startEsp2WiFiAttempt(true);
   Serial.printf(">> Dang ket noi WiFi: %s ", WIFI_SSID);
   unsigned long t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && (millis() - t0 < 8000)) {
+  while (WiFi.status() != WL_CONNECTED && (millis() - t0 < 6000)) {
     delay(250);
     Serial.print(".");
+  }
+  const char *esp2BackupSsid = WIFI_BACKUP_SSID;
+  if (WiFi.status() != WL_CONNECTED && esp2BackupSsid[0] != '\0') {
+    const char *triedBackup = startEsp2WiFiAttempt(false);
+    Serial.printf("\n>> [WIFI FALLBACK] Chuyen sang Wi-Fi du phong: %s ", triedBackup);
+    unsigned long t1 = millis();
+    while (WiFi.status() != WL_CONNECTED && (millis() - t1 < 6000)) {
+      delay(250);
+      Serial.print(".");
+    }
   }
   if (WiFi.status() == WL_CONNECTED) {
     Serial.printf("\n>> [WIFI OK] IP ESP32-S3 #2: %s\n", WiFi.localIP().toString().c_str());
@@ -2323,7 +2350,7 @@ void loop() {
     if (!otaInProgress && (millis() - wifiLostSinceMs >= 30000) && (millis() - lastWifiCheckMs >= 30000)) {
       lastWifiCheckMs = millis();
       WiFi.disconnect(false);
-      WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+      startEsp2WiFiAttempt(false);
     }
   } else {
     wifiLostSinceMs = 0;

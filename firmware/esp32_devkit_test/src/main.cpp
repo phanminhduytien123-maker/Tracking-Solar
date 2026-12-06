@@ -4310,6 +4310,24 @@ void checkRemoteFirebaseCommands() {
   }
 }
 
+// Helper kết nối Wi-Fi luân phiên giữa mạng chính (WIFI_SSID) và mạng dự phòng 4G (WIFI_BACKUP_SSID)
+static bool wifiUseBackup = false;
+static const char* startWiFiNextAttempt(bool preferPrimary) {
+  const char *backupSsid = WIFI_BACKUP_SSID;
+  const char *backupPass = WIFI_BACKUP_PASSWORD;
+  bool hasBackup = (backupSsid[0] != '\0');
+  if (!hasBackup || preferPrimary) {
+    wifiUseBackup = false;
+  } else {
+    wifiUseBackup = !wifiUseBackup;
+  }
+  const char *targetSsid = (hasBackup && wifiUseBackup) ? backupSsid : WIFI_SSID;
+  const char *targetPass = (hasBackup && wifiUseBackup) ? backupPass : WIFI_PASSWORD;
+  WiFi.begin(targetSsid, targetPass);
+  WiFi.setTxPower(WIFI_POWER_13dBm);
+  return targetSsid;
+}
+
 // -------------------------------------------------------------------------
 // 9. FREE-RTOS TASK: CHẠY ĐỘC LẬP TRÊN CORE 0 (SERIAL TELEMETRY + FIREBASE +
 // OFFLINE QUEUE)
@@ -4347,9 +4365,8 @@ void telemetryTask(void *pvParameters) {
       // Thử kết nối lại với giãn cách an toàn 30 giây (không disconnect liên tục tránh tranh chấp autoReconnect)
       if (!otaInProgress && (now - lastWifiAttemptMs >= 30000)) {
         lastWifiAttemptMs = now;
-        Serial.println(">> [WIFI RECONNECT] Dang thu ket noi lai WiFi (an toan)...");
-        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-        WiFi.setTxPower(WIFI_POWER_13dBm);
+        const char *triedSsid = startWiFiNextAttempt(false);
+        Serial.printf(">> [WIFI RECONNECT] Dang thu ket noi lai WiFi (%s)...\n", triedSsid);
       }
     } else {
       wifiDisconnectStartMs = 0;
@@ -5866,13 +5883,22 @@ void setup() {
   WiFi.setAutoReconnect(true);
   WiFi.setSleep(false); // Tat Modem-Sleep de giu ping & socket TLS on dinh 24/24 (chuan ESP2)
   delay(100);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  WiFi.setTxPower(WIFI_POWER_13dBm);
+  startWiFiNextAttempt(true);
 
   unsigned long startWifi = millis();
   while (WiFi.status() != WL_CONNECTED && (millis() - startWifi < 6000)) {
     delay(200);
     Serial.print(".");
+  }
+  const char *backupSsidBoot = WIFI_BACKUP_SSID;
+  if (WiFi.status() != WL_CONNECTED && backupSsidBoot[0] != '\0') {
+    const char *triedBackup = startWiFiNextAttempt(false);
+    Serial.printf("\n>> [WIFI FALLBACK] Chuyen sang Wi-Fi du phong: %s ...\n", triedBackup);
+    unsigned long startBackupWifi = millis();
+    while (WiFi.status() != WL_CONNECTED && (millis() - startBackupWifi < 6000)) {
+      delay(200);
+      Serial.print(".");
+    }
   }
   if (WiFi.status() == WL_CONNECTED) {
     Serial.printf("\n>> [WIFI OK] Da ket noi! IP: %s\n",

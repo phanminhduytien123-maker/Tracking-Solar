@@ -2,10 +2,15 @@
 #define CONFIG_H
 
 // =========================================================================
-// CẤU HÌNH WIFI NHÀ
+// CẤU HÌNH WIFI NHÀ (CHÍNH) & WIFI DỰ PHÒNG (4G ĐIỆN THOẠI KHI ĐI BÁO CÁO)
 // =========================================================================
 #define WIFI_SSID     "Tyny"
 #define WIFI_PASSWORD "11860868"
+
+// Để trống "" nếu dùng cách đổi tên 4G thành "Tyny" / "11860868" (không cần nạp lại code).
+// Nếu cần dùng tên 4G riêng: điền SSID & mật khẩu 4G (băng tần 2.4GHz) vào 2 dòng dưới rồi nạp lại ESP1 & ESP2:
+#define WIFI_BACKUP_SSID     ""
+#define WIFI_BACKUP_PASSWORD ""
 
 // =========================================================================
 #define API_KEY       "AIzaSyD0i6DhiIncmRaEd6D3UZjLJ1EHNBzXces"
