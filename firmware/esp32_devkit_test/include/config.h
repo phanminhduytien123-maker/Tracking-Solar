@@ -9,8 +9,8 @@
 
 // Để trống "" nếu dùng cách đổi tên 4G thành "Tyny" / "11860868" (không cần nạp lại code).
 // Nếu cần dùng tên 4G riêng: điền SSID & mật khẩu 4G (băng tần 2.4GHz) vào 2 dòng dưới rồi nạp lại ESP1 & ESP2:
-#define WIFI_BACKUP_SSID     ""
-#define WIFI_BACKUP_PASSWORD ""
+#define WIFI_BACKUP_SSID     "Redmi K70"
+#define WIFI_BACKUP_PASSWORD "gauwgauw"
 
 // =========================================================================
 #define API_KEY       "AIzaSyD0i6DhiIncmRaEd6D3UZjLJ1EHNBzXces"
