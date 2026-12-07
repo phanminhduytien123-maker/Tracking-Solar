@@ -184,6 +184,18 @@ export class MockTelemetryEngine {
       zeroAcsStaMv: 2545,
       esp2Firmware: '1.2.3',
     };
+    this.timelapse = {
+      active: false,
+      phase: 'IDLE',
+      year: 2026,
+      month: 12,
+      day: 7,
+      startMin: 360,
+      endMin: 1080,
+      curMin: 360,
+      stepMin: 15,
+      progress: 0
+    };
 
     this.lastTickTime = Date.now();
   }
@@ -237,9 +249,59 @@ export class MockTelemetryEngine {
   }
 
   park() {
+    this.stopTimelapse();
     this.mode = 'PARK';
     this.targetPhi = 0.0; // Về công tắc Azimuth
     this.targetEpsilon = 90.0; // Về phẳng ngửa 90°
+  }
+
+  startTimelapse(year, month, day, stepMin = 15) {
+    if (this.mode !== 'MANUAL' || this.estop) return false;
+    this.triggerPSO();
+    this.timelapse = {
+      active: true,
+      phase: 'PSO_INIT',
+      year: Number(year) || 2026,
+      month: Number(month) || 12,
+      day: Number(day) || 7,
+      startMin: 360,
+      endMin: 1080,
+      curMin: 360,
+      stepMin: Math.max(5, Math.min(60, Number(stepMin) || 15)),
+      progress: 3
+    };
+    return true;
+  }
+
+  stopTimelapse() {
+    if (!this.timelapse.active) return;
+    this.timelapse.active = false;
+    this.timelapse.phase = 'IDLE';
+    this.timelapse.progress = 0;
+  }
+
+  _computeMockTimelapseTarget(year, month, day, totalMin) {
+    const startOfYear = new Date(year, 0, 0);
+    const targetDate = new Date(year, month - 1, day);
+    const doy = Math.floor((targetDate - startOfYear) / 86400000);
+    const degToRad = (d) => (d * Math.PI) / 180;
+    const radToDeg = (r) => (r * 180) / Math.PI;
+    const latRad = degToRad(10.78816);
+    const declRad = degToRad(23.44 * Math.sin(degToRad((360 / 365) * (doy - 81))));
+    const haRad = degToRad(((totalMin / 60) - 12.0) * 15.0);
+    const sinEl = Math.max(-1, Math.min(1,
+      Math.sin(latRad) * Math.sin(declRad) + Math.cos(latRad) * Math.cos(declRad) * Math.cos(haRad)
+    ));
+    const elSun = radToDeg(Math.asin(sinEl));
+    const xAz = Math.cos(latRad) * Math.sin(declRad) - Math.sin(latRad) * Math.cos(declRad) * Math.cos(haRad);
+    const yAz = -Math.cos(declRad) * Math.sin(haRad);
+    let azSun = radToDeg(Math.atan2(yAz, xAz)) % 360;
+    if (azSun < 0) azSun += 360;
+    const phiTarget = Math.max(0, Math.min(200, azSun <= 180 ? (180 - azSun) : (360 - azSun)));
+    const deltaZenith = Math.max(0, 90 - elSun);
+    const signedTilt = Math.max(-14.5, Math.min(54.5, azSun <= 180 ? deltaZenith : -deltaZenith));
+    const epsTarget = 90 - Math.abs(signedTilt);
+    return { phiTarget, epsTarget, elSun };
   }
 
   getNextState() {
@@ -285,6 +347,32 @@ export class MockTelemetryEngine {
       this.targetEpsilon = 90.0;
       this.phi += (0.0 - this.phi) * 0.2;
       this.epsilon += (90.0 - this.epsilon) * 0.2;
+    } else if (this.timelapse.active && this.mode === 'MANUAL' && !this.estop) {
+      const tl = this.timelapse;
+      if (tl.phase === 'PSO_INIT') {
+        tl.phase = 'TRACKING';
+        tl.progress = 5;
+      } else if (tl.phase === 'TRACKING') {
+        const { phiTarget, epsTarget } = this._computeMockTimelapseTarget(tl.year, tl.month, tl.day, tl.curMin);
+        this.targetPhi = parseFloat(phiTarget.toFixed(1));
+        this.targetEpsilon = parseFloat(epsTarget.toFixed(1));
+        this.phi = this.targetPhi;
+        this.epsilon = this.targetEpsilon;
+        tl.progress = Math.max(5, Math.min(95, Math.round(((tl.curMin - tl.startMin) * 95) / Math.max(1, tl.endMin - tl.startMin))));
+        tl.curMin += tl.stepMin;
+        if (tl.curMin > tl.endMin) {
+          tl.phase = 'SLEEPING';
+          tl.progress = 98;
+        }
+      } else if (tl.phase === 'SLEEPING') {
+        this.targetPhi = 0.0;
+        this.targetEpsilon = 90.0;
+        this.phi = 0.0;
+        this.epsilon = 90.0;
+        tl.active = false;
+        tl.phase = 'IDLE';
+        tl.progress = 0;
+      }
     }
 
     // Encoder counts thật: K_enc = 20 count/độ
@@ -424,6 +512,16 @@ export class MockTelemetryEngine {
         state: isSleeping ? 'DEEP_SLEEP' : (this.mode === 'PARK' ? 'PARK' : (totalError > 1.0 ? 'MOVE' : 'TRACKING')),
         wakeAt: '03:00',
         isSleeping,
+        isHomed: true,
+        timelapse: this.timelapse.active
+          ? {
+              active: true,
+              phase: this.timelapse.phase,
+              date: `${String(this.timelapse.day).padStart(2, '0')}/${String(this.timelapse.month).padStart(2, '0')}/${this.timelapse.year}`,
+              time: `${String(Math.floor(Math.min(this.timelapse.curMin, this.timelapse.endMin) / 60)).padStart(2, '0')}:${String(Math.min(this.timelapse.curMin, this.timelapse.endMin) % 60).padStart(2, '0')}`,
+              progress: this.timelapse.progress
+            }
+          : { active: false, phase: 'IDLE', date: '', time: '', progress: 0 },
         activeAlgorithm: this.activeAlgorithm,
         estop: this.estop,
         pingMs: 8 + Math.floor(Math.random() * 6),

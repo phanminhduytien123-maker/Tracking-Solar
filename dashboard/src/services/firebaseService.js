@@ -934,7 +934,8 @@ export class FirebaseSolarService {
     const isSystemOnline = (trkConnStatus !== 'DISCONNECTED' || staConnStatus !== 'DISCONNECTED');
 
     // 3. THỐNG NHẤT TRẠNG THÁI HỆ THỐNG GIỮA THẺ NGOÀI VÀ MODAL
-    const isSleeping = (tracking.state === 'DEEP_SLEEP' || tracking.state === 'SLEEP' || tracking.isSleeping === true || tracking.status === 'SLEEP') && !tracking.emergencyActive;
+    const isTimelapseActive = Boolean(tracking.timelapseActive);
+    const isSleeping = (tracking.state === 'DEEP_SLEEP' || tracking.state === 'SLEEP' || tracking.isSleeping === true || tracking.status === 'SLEEP') && !tracking.emergencyActive && !isTimelapseActive;
     const wakeAt = tracking.wake_at || tracking.wakeAt || null;
 
     let displayState = 'MẤT KẾT NỐI';
@@ -946,6 +947,9 @@ export class FirebaseSolarService {
     } else if (trkConnStatus === 'STALE') {
       displayState = 'DỮ LIỆU CŨ';
       rawState = 'STALE';
+    } else if (isTimelapseActive) {
+      displayState = tracking.displayState || `TIMELAPSE ${tracking.timelapseDate || ''} (${tracking.timelapseTime || ''})`.trim();
+      rawState = tracking.state || 'TRACKING';
     } else if (isSleeping) {
       const cleanWake = wakeAt ? `NGỦ ĐÔNG (${wakeAt})` : 'NGỦ ĐÔNG';
       displayState = (tracking.displayState && (tracking.displayState.includes('NGỦ') || tracking.displayState.includes('04:00')))
@@ -1424,6 +1428,14 @@ export class FirebaseSolarService {
         rtcTemp: tracking.rtcTemp !== undefined ? Number(tracking.rtcTemp) : null,
         homingFault: Boolean(tracking.homingFault),
         stallFaultM2: Boolean(tracking.stallFaultM2),
+        isHomed: Boolean(tracking.isHomed ?? (tracking.homedAz && tracking.homedEl)),
+        timelapse: {
+          active: isTimelapseActive,
+          phase: tracking.timelapsePhase || 'IDLE',
+          date: tracking.timelapseDate || '',
+          time: tracking.timelapseTime || '',
+          progress: Number(tracking.timelapseProgress || 0)
+        },
         errors: {
           sensorLost: Boolean(tracking.sensorLost),
           driverFault: Boolean(tracking.estop || tracking.driverFault),
@@ -1635,6 +1647,20 @@ export class FirebaseSolarService {
 
   async resumeReal() {
     return this.sendCommand({ cmd: 'resume_real' });
+  }
+
+  async startTimelapse(year, month, day, stepMin = 15) {
+    return this.sendCommand({
+      cmd: 'start_timelapse',
+      year: Number(year),
+      month: Number(month),
+      day: Number(day),
+      stepMin: Number(stepMin) || 15
+    });
+  }
+
+  async stopTimelapse() {
+    return this.sendCommand({ cmd: 'stop_timelapse' });
   }
 
   async setSleepDisabled(disabled) {

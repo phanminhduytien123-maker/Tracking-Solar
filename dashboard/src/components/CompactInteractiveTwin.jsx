@@ -666,7 +666,8 @@ export default function CompactInteractiveTwin({
   telemetry,
   location = null,
   weatherData = null,
-  isActive = false
+  isActive = false,
+  onStopTimelapse = null
 }) {
   const INA226 = telemetry?.INA226 || {};
   const motors = telemetry?.motors || {};
@@ -694,15 +695,28 @@ export default function CompactInteractiveTwin({
   const [activeViewPreset, setActiveViewPreset] = useState('overview');
   const [clockTick, setClockTick] = useState(0);
 
+  const tlInfo = system?.timelapse;
+  const tlActive = Boolean(tlInfo?.active);
+  const tlDateStr = tlActive ? (tlInfo?.date || '') : '';
+  const tlTimeStr = tlActive ? (tlInfo?.time || '') : '';
+
   useEffect(() => {
     const timer = setInterval(() => setClockTick((t) => t + 1), 15000);
     return () => clearInterval(timer);
   }, []);
 
-  // Tính vị trí Mặt trời theo thuật toán thiên văn NOAA thời gian thực
+  // Tính vị trí Mặt trời theo thuật toán thiên văn NOAA thời gian thực (hoặc theo ngày/giờ Timelapse khi đang mô phỏng)
   const noaaSun = useMemo(() => {
-    return calculateNoaaSolarPosition(new Date(), siteLat, siteLon, 7);
-  }, [siteLat, siteLon, clockTick]);
+    let targetDate = new Date();
+    if (tlActive && tlDateStr && tlTimeStr) {
+      const [dd, mm, yyyy] = tlDateStr.split('/').map(Number);
+      const [hh, min] = tlTimeStr.split(':').map(Number);
+      if (yyyy > 2000 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31 && !isNaN(hh) && !isNaN(min)) {
+        targetDate = new Date(yyyy, mm - 1, dd, hh, min, 0);
+      }
+    }
+    return calculateNoaaSolarPosition(targetDate, siteLat, siteLon, 7);
+  }, [siteLat, siteLon, clockTick, tlActive, tlDateStr, tlTimeStr]);
 
   // Phương vị địa lý thực tế (Compass Azimuth):
   // - Switch Home 1 đặt tại Nam (180°). Sáng (tilt > 0): 180° - φ (Đông -> Đông Nam -> Nam).
@@ -734,6 +748,7 @@ export default function CompactInteractiveTwin({
     lidGroup: null,
     sunGroup: null,
     sunRayLine: null,
+    rebuildSolarArc: null,
     sw1LedMat: null,
     sw2LedMat: null,
     rooftopEnvGroup: null,
@@ -807,6 +822,20 @@ export default function CompactInteractiveTwin({
     sunGroup.visible = true;
     sunRayLine.visible = noaaSun.isDaylight;
   }, [noaaSun]);
+
+  // Đồng bộ cung quỹ đạo Mặt trời NOAA khi đổi ngày trong chế độ mô phỏng Timelapse
+  useEffect(() => {
+    const { rebuildSolarArc } = sceneObjectsRef.current;
+    if (!rebuildSolarArc) return;
+    if (tlActive && tlDateStr) {
+      const [dd, mm, yyyy] = tlDateStr.split('/').map(Number);
+      if (yyyy > 2000 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+        rebuildSolarArc(new Date(yyyy, mm - 1, dd, 12, 0, 0));
+        return;
+      }
+    }
+    rebuildSolarArc(new Date());
+  }, [tlActive, tlDateStr]);
 
   // Đồng bộ bật/tắt môi trường sân thượng & la bàn tương ứng
   useEffect(() => {
@@ -1034,113 +1063,129 @@ export default function CompactInteractiveTwin({
     envLabelNorth.position.set(-5.6, 0.04, 0);
     envCompassGroup.add(envLabelNorth);
 
-    // Quỹ đạo Mặt trời NOAA trong ngày (Từ Đông-Nam -> Nam ngoài ban công -> Tây-Nam)
+    // Quỹ đạo Mặt trời NOAA trong ngày (tái tạo động theo ngày thực tế hoặc ngày mô phỏng Timelapse)
     const solarArcGroup = new THREE.Group();
     scene.add(solarArcGroup);
     const solarArcDisposables = { geoms: [], mats: [], texs: [] };
 
-    const arcPoints = [];
-    const sampleDate = new Date();
-    let prevSample = null;
-    let sunriseAzDeg = 110.4;
-    const keyHourPoints = new Map();
+    const clearSolarArc = () => {
+      solarArcGroup.clear();
+      solarArcDisposables.geoms.forEach((g) => g.dispose());
+      solarArcDisposables.mats.forEach((m) => m.dispose());
+      solarArcDisposables.texs.forEach((t) => t.dispose());
+      solarArcDisposables.geoms.length = 0;
+      solarArcDisposables.mats.length = 0;
+      solarArcDisposables.texs.length = 0;
+    };
 
-    for (let h = 5.0; h <= 19.0; h += 0.25) {
-      const hh = Math.floor(h);
-      const mm = Math.round((h - hh) * 60);
-      sampleDate.setHours(hh, mm, 0, 0);
-      const p = calculateNoaaSolarPosition(sampleDate, siteLat, siteLon, 7);
+    const rebuildSolarArc = (arcDateInput = new Date()) => {
+      clearSolarArc();
+      const arcPoints = [];
+      const sampleDate = new Date(arcDateInput.getTime());
+      let prevSample = null;
+      let localSunriseAz = 110.4;
+      const keyHourPoints = new Map();
 
-      if (prevSample && prevSample.elevationDeg <= 0 && p.elevationDeg > 0) {
-        const frac = -prevSample.elevationDeg / (p.elevationDeg - prevSample.elevationDeg);
-        sunriseAzDeg = prevSample.azimuthDeg + frac * (p.azimuthDeg - prevSample.azimuthDeg);
-        arcPoints.push(noaaTo3DPosition(sunriseAzDeg, 0, SUN_ORBIT_RADIUS));
-      }
+      for (let h = 5.0; h <= 19.0; h += 0.25) {
+        const hh = Math.floor(h);
+        const mm = Math.round((h - hh) * 60);
+        sampleDate.setHours(hh, mm, 0, 0);
+        const p = calculateNoaaSolarPosition(sampleDate, siteLat, siteLon, 7);
 
-      if (p.elevationDeg > 0) {
-        const pos3d = noaaTo3DPosition(p.azimuthDeg, p.elevationDeg, SUN_ORBIT_RADIUS);
-        arcPoints.push(pos3d);
-        if (mm === 0 && [7, 9, 12, 15, 17].includes(hh) && p.elevationDeg > 2) {
-          keyHourPoints.set(hh, pos3d.clone());
+        if (prevSample && prevSample.elevationDeg <= 0 && p.elevationDeg > 0) {
+          const frac = -prevSample.elevationDeg / (p.elevationDeg - prevSample.elevationDeg);
+          localSunriseAz = prevSample.azimuthDeg + frac * (p.azimuthDeg - prevSample.azimuthDeg);
+          arcPoints.push(noaaTo3DPosition(localSunriseAz, 0, SUN_ORBIT_RADIUS));
         }
-      }
 
-      if (prevSample && prevSample.elevationDeg > 0 && p.elevationDeg <= 0) {
-        const frac = prevSample.elevationDeg / (prevSample.elevationDeg - p.elevationDeg);
-        const sunsetAzDeg = prevSample.azimuthDeg + frac * (p.azimuthDeg - prevSample.azimuthDeg);
-        arcPoints.push(noaaTo3DPosition(sunsetAzDeg, 0, SUN_ORBIT_RADIUS));
-      }
-
-      prevSample = p;
-    }
-
-    if (arcPoints.length >= 2) {
-      const solarCurve = new THREE.CatmullRomCurve3(arcPoints);
-
-      // Dải cung quỹ đạo Mặt trời trên bầu trời
-      const arcTubeGeom = new THREE.TubeGeometry(solarCurve, 96, 0.055, 8, false);
-      const arcTubeMat = new THREE.MeshBasicMaterial({
-        color: 0xf59e0b,
-        transparent: true,
-        opacity: 0.62
-      });
-      solarArcDisposables.geoms.push(arcTubeGeom);
-      solarArcDisposables.mats.push(arcTubeMat);
-      solarArcGroup.add(new THREE.Mesh(arcTubeGeom, arcTubeMat));
-
-      // Đường chiếu nét đứt xuống mặt phẳng chân trời Y = 0.03 (thể hiện quỹ đạo lệch hẳn ra ngoài ban công Nam)
-      const groundPts = solarCurve.getPoints(72).map((pt) => new THREE.Vector3(pt.x, 0.03, pt.z));
-      const groundGeom = new THREE.BufferGeometry().setFromPoints(groundPts);
-      const groundMat = new THREE.LineDashedMaterial({
-        color: 0xf59e0b,
-        dashSize: 0.35,
-        gapSize: 0.25,
-        transparent: true,
-        opacity: 0.42
-      });
-      const groundLine = new THREE.Line(groundGeom, groundMat);
-      groundLine.computeLineDistances();
-      solarArcDisposables.geoms.push(groundGeom);
-      solarArcDisposables.mats.push(groundMat);
-      solarArcGroup.add(groundLine);
-
-      // Các mốc giờ tiêu biểu & đường gióng độ cao
-      const beadGeom = new THREE.SphereGeometry(0.11, 14, 14);
-      const beadMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
-      const dropMat = new THREE.LineDashedMaterial({
-        color: 0xf59e0b,
-        dashSize: 0.22,
-        gapSize: 0.18,
-        transparent: true,
-        opacity: 0.22
-      });
-      solarArcDisposables.geoms.push(beadGeom);
-      solarArcDisposables.mats.push(beadMat, dropMat);
-
-      keyHourPoints.forEach((pt, hr) => {
-        const bead = new THREE.Mesh(beadGeom, beadMat);
-        bead.position.copy(pt);
-        solarArcGroup.add(bead);
-
-        const labelText = `${String(hr).padStart(2, '0')}:00`;
-        const { sprite, mat, tex } = createSunTimeSprite(labelText);
-        sprite.position.set(pt.x, pt.y + 0.55, pt.z);
-        solarArcDisposables.mats.push(mat);
-        solarArcDisposables.texs.push(tex);
-        solarArcGroup.add(sprite);
-
-        if ([9, 12, 15].includes(hr)) {
-          const dropGeom = new THREE.BufferGeometry().setFromPoints([
-            pt.clone(),
-            new THREE.Vector3(pt.x, 0.03, pt.z)
-          ]);
-          const dropLine = new THREE.Line(dropGeom, dropMat);
-          dropLine.computeLineDistances();
-          solarArcDisposables.geoms.push(dropGeom);
-          solarArcGroup.add(dropLine);
+        if (p.elevationDeg > 0) {
+          const pos3d = noaaTo3DPosition(p.azimuthDeg, p.elevationDeg, SUN_ORBIT_RADIUS);
+          arcPoints.push(pos3d);
+          if (mm === 0 && [7, 9, 12, 15, 17].includes(hh) && p.elevationDeg > 2) {
+            keyHourPoints.set(hh, pos3d.clone());
+          }
         }
-      });
-    }
+
+        if (prevSample && prevSample.elevationDeg > 0 && p.elevationDeg <= 0) {
+          const frac = prevSample.elevationDeg / (prevSample.elevationDeg - p.elevationDeg);
+          const sunsetAzDeg = prevSample.azimuthDeg + frac * (p.azimuthDeg - prevSample.azimuthDeg);
+          arcPoints.push(noaaTo3DPosition(sunsetAzDeg, 0, SUN_ORBIT_RADIUS));
+        }
+
+        prevSample = p;
+      }
+
+      if (arcPoints.length >= 2) {
+        const solarCurve = new THREE.CatmullRomCurve3(arcPoints);
+
+        // Dải cung quỹ đạo Mặt trời trên bầu trời
+        const arcTubeGeom = new THREE.TubeGeometry(solarCurve, 96, 0.055, 8, false);
+        const arcTubeMat = new THREE.MeshBasicMaterial({
+          color: 0xf59e0b,
+          transparent: true,
+          opacity: 0.62
+        });
+        solarArcDisposables.geoms.push(arcTubeGeom);
+        solarArcDisposables.mats.push(arcTubeMat);
+        solarArcGroup.add(new THREE.Mesh(arcTubeGeom, arcTubeMat));
+
+        // Đường chiếu nét đứt xuống mặt phẳng chân trời Y = 0.03
+        const groundPts = solarCurve.getPoints(72).map((pt) => new THREE.Vector3(pt.x, 0.03, pt.z));
+        const groundGeom = new THREE.BufferGeometry().setFromPoints(groundPts);
+        const groundMat = new THREE.LineDashedMaterial({
+          color: 0xf59e0b,
+          dashSize: 0.35,
+          gapSize: 0.25,
+          transparent: true,
+          opacity: 0.42
+        });
+        const groundLine = new THREE.Line(groundGeom, groundMat);
+        groundLine.computeLineDistances();
+        solarArcDisposables.geoms.push(groundGeom);
+        solarArcDisposables.mats.push(groundMat);
+        solarArcGroup.add(groundLine);
+
+        // Các mốc giờ tiêu biểu & đường gióng độ cao
+        const beadGeom = new THREE.SphereGeometry(0.11, 14, 14);
+        const beadMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+        const dropMat = new THREE.LineDashedMaterial({
+          color: 0xf59e0b,
+          dashSize: 0.22,
+          gapSize: 0.18,
+          transparent: true,
+          opacity: 0.22
+        });
+        solarArcDisposables.geoms.push(beadGeom);
+        solarArcDisposables.mats.push(beadMat, dropMat);
+
+        keyHourPoints.forEach((pt, hr) => {
+          const bead = new THREE.Mesh(beadGeom, beadMat);
+          bead.position.copy(pt);
+          solarArcGroup.add(bead);
+
+          const labelText = `${String(hr).padStart(2, '0')}:00`;
+          const { sprite, mat, tex } = createSunTimeSprite(labelText);
+          sprite.position.set(pt.x, pt.y + 0.55, pt.z);
+          solarArcDisposables.mats.push(mat);
+          solarArcDisposables.texs.push(tex);
+          solarArcGroup.add(sprite);
+
+          if ([9, 12, 15].includes(hr)) {
+            const dropGeom = new THREE.BufferGeometry().setFromPoints([
+              pt.clone(),
+              new THREE.Vector3(pt.x, 0.03, pt.z)
+            ]);
+            const dropLine = new THREE.Line(dropGeom, dropMat);
+            dropLine.computeLineDistances();
+            solarArcDisposables.geoms.push(dropGeom);
+            solarArcGroup.add(dropLine);
+          }
+        });
+      }
+      return localSunriseAz;
+    };
+
+    const sunriseAzDeg = rebuildSolarArc(new Date());
 
     // Quả cầu Mặt trời NOAA
     const sunGroup = new THREE.Group();
@@ -2801,6 +2846,7 @@ export default function CompactInteractiveTwin({
       lidGroup,
       sunGroup,
       sunRayLine,
+      rebuildSolarArc,
       sw1LedMat,
       sw2LedMat,
       rooftopEnvGroup,
@@ -3153,6 +3199,30 @@ export default function CompactInteractiveTwin({
           Môi trường: {showEnvironment ? 'Bật' : 'Ẩn'}
         </button>
       </div>
+
+      {/* NHÃN TRẠNG THÁI MÔ PHỎNG TIMELAPSE KHI ĐANG CHẠY */}
+      {tlActive && (
+        <div
+          data-testid="compact-timelapse-pill"
+          className="absolute top-14 sm:top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-indigo-950/90 text-white backdrop-blur-md border border-indigo-400/60 rounded-full px-3 py-1.5 shadow-xl text-xs whitespace-nowrap"
+        >
+          <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+          <span className="font-bold">
+            TIMELAPSE · {tlDateStr || '--/--/----'} · {tlTimeStr || '--:--'}
+          </span>
+          <span className="font-mono text-indigo-200">{tlInfo?.progress ?? 0}%</span>
+          {onStopTimelapse && (
+            <button
+              type="button"
+              data-testid="btn-compact-stop-timelapse"
+              onClick={onStopTimelapse}
+              className="ml-1 px-2 py-0.5 rounded-full bg-red-600 hover:bg-red-700 text-white font-bold text-[11px] cursor-pointer transition-colors"
+            >
+              Hủy
+            </button>
+          )}
+        </div>
+      )}
 
       {/* BẢNG THÔNG SỐ NỔI KHI NHẤN VÀO TẤM PIN / HỘP ĐIỆN / MẶT TRỜI NOAA */}
       {selectedPanel && (

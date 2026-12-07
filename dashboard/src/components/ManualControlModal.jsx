@@ -16,7 +16,10 @@ import {
   Lock,
   Unlock,
   Lightbulb,
-  Zap
+  Zap,
+  Play,
+  Square,
+  Calendar
 } from 'lucide-react';
 import { formatSignedNumber, formatValueOrDash, formatDecimal, computeSignedTiltFromTelemetry } from '../utils/formatters';
 
@@ -51,6 +54,8 @@ export default function ManualControlModal({
   onTestSleep,
   onTestWake,
   onResumeReal,
+  onStartTimelapse,
+  onStopTimelapse,
   onSetSleepDisabled,
   onSetLampAutoDisabled,
   onSetLampManualState,
@@ -68,6 +73,13 @@ export default function ManualControlModal({
   const [pendingTest, setPendingTest] = useState(null);
   const [testedA, setTestedA] = useState(false);
   const [testedC, setTestedC] = useState(false);
+  const [tlDate, setTlDate] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  });
+  const [tlStepMin, setTlStepMin] = useState(15);
+  const [tlBusy, setTlBusy] = useState(false);
+  const [tlFeedback, setTlFeedback] = useState(null);
   const jogTimerRef = useRef(null);
   const cooldownTimerRef = useRef(null);
   const relayCooldownTimerRef = useRef(null);
@@ -528,6 +540,202 @@ export default function ManualControlModal({
               </button>
             </div>
           </div>
+
+          {/* 4B. MÔ PHỎNG TIMELAPSE 1 NGÀY LIÊN TỤC (CHỈ KHI THỦ CÔNG) */}
+          {(() => {
+            const timelapse = system?.timelapse || { active: false, phase: 'IDLE', date: '', time: '', progress: 0 };
+            const isEmergency = Boolean(system?.emergencyActive);
+            const canStartTl = isManual && !isEmergency && !timelapse.active && !isExperimentLocked;
+            const todayIso = (() => {
+              const now = new Date();
+              return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+            })();
+            const curYear = new Date().getFullYear();
+            const quickDates = [
+              { label: '21/06 (Hạ chí · Bắc)', value: `${curYear}-06-21` },
+              { label: '20/03 (Xuân phân · δ=0°)', value: `${curYear}-03-20` },
+              { label: '21/12 (Đông chí · Nam)', value: `${curYear}-12-21` },
+              { label: 'Hôm nay', value: todayIso }
+            ];
+            const phaseLabel =
+              timelapse.phase === 'PSO_INIT'
+                ? 'Đang chạy PSO tối ưu hệ số PID'
+                : timelapse.phase === 'SLEEPING'
+                  ? 'Đang đưa về tư thế ngủ Zenith (0°)'
+                  : timelapse.phase === 'TRACKING'
+                    ? 'Đang chạy Fuzzy-PID liên tục theo quỹ đạo NOAA'
+                    : 'Sẵn sàng';
+
+            return (
+              <div data-testid="timelapse-panel" className="p-3 bg-indigo-50/40 border border-indigo-200 rounded-sm space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-indigo-200/80">
+                  <div>
+                    <span className="text-xs font-bold text-zinc-900 flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                      <span>Mô phỏng đường đi 1 ngày liên tục (Timelapse PSO + Fuzzy)</span>
+                      <HelpTip text="Chỉ kích hoạt được ở chế độ Thủ công (MANUAL). Hệ thống tự chạy PSO rồi dùng Fuzzy-PID bám liên tục theo quỹ đạo NOAA từ bình minh đến hoàng hôn của ngày đã chọn (không nghỉ 15 phút), sau đó về tư thế ngủ an toàn. Có thể bấm Hủy tức thời bất kỳ lúc nào." />
+                    </span>
+                    {!isManual && (
+                      <div className="flex flex-wrap items-center gap-2 mt-1">
+                        <span className="text-[11px] text-amber-700">
+                          (Chỉ khả dụng ở chế độ <b>Thủ công</b> — hiện đang ở <b>{mode || 'AUTO'}</b>)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onSetMode && onSetMode('MANUAL')}
+                          className="px-2 py-0.5 text-[11px] font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-xs cursor-pointer"
+                        >
+                          Chuyển sang Thủ công
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <span className={`px-2 py-0.5 rounded-xs text-[11px] font-semibold border ${
+                    timelapse.active
+                      ? 'bg-indigo-700 text-white border-indigo-800'
+                      : 'bg-white text-zinc-600 border-zinc-300'
+                  }`}>
+                    {timelapse.active ? `ĐANG CHẠY · ${timelapse.progress}%` : 'ĐANG DỪNG'}
+                  </span>
+                </div>
+
+                {/* Chọn ngày & gợi ý 3 mùa thiên văn */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <div className="sm:col-span-5 flex items-center gap-1.5">
+                    <label htmlFor="timelapse-date-input" className="text-xs font-semibold text-zinc-700 shrink-0">
+                      Ngày:
+                    </label>
+                    <input
+                      id="timelapse-date-input"
+                      data-testid="input-timelapse-date"
+                      type="date"
+                      value={tlDate}
+                      disabled={timelapse.active}
+                      onChange={(e) => setTlDate(e.target.value)}
+                      className="w-full px-2 py-1 text-xs bg-white border border-zinc-300 rounded-xs font-mono text-zinc-900 disabled:opacity-60"
+                    />
+                  </div>
+                  <div className="sm:col-span-7 flex flex-wrap items-center gap-1.5 justify-start sm:justify-end">
+                    <span className="text-[11px] text-zinc-600 font-medium">Bước nhảy:</span>
+                    {[15, 30].map((mOpt) => (
+                      <button
+                        key={mOpt}
+                        type="button"
+                        disabled={timelapse.active}
+                        onClick={() => setTlStepMin(mOpt)}
+                        className={`px-2.5 py-1 text-[11px] font-semibold border rounded-xs cursor-pointer disabled:opacity-60 ${
+                          tlStepMin === mOpt
+                            ? 'bg-zinc-900 text-white border-zinc-900'
+                            : 'bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-50'
+                        }`}
+                      >
+                        {mOpt} phút {mOpt === 15 ? '(Mượt)' : '(Nhanh)'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {quickDates.map((qd) => (
+                    <button
+                      key={qd.label}
+                      type="button"
+                      disabled={timelapse.active}
+                      onClick={() => setTlDate(qd.value)}
+                      className={`px-2 py-1 text-[11px] font-medium border rounded-xs transition-colors cursor-pointer disabled:opacity-60 ${
+                        tlDate === qd.value
+                          ? 'bg-indigo-700 text-white border-indigo-700'
+                          : 'bg-white hover:bg-zinc-50 text-zinc-700 border-zinc-300'
+                      }`}
+                    >
+                      {qd.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Nút Chạy & Hủy tức thời */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    data-testid="btn-start-timelapse"
+                    disabled={!canStartTl || tlBusy}
+                    onClick={async () => {
+                      if (!onStartTimelapse || !canStartTl) return;
+                      setTlBusy(true);
+                      setTlFeedback(null);
+                      try {
+                        const ok = await onStartTimelapse(tlDate, tlStepMin);
+                        setTlFeedback(
+                          ok === false
+                            ? 'Không thể bắt đầu Timelapse — kiểm tra chế độ Thủ công hoặc Homing!'
+                            : `Đã gửi lệnh chạy Timelapse ngày ${tlDate.split('-').reverse().join('/')}.`
+                        );
+                      } catch (err) {
+                        setTlFeedback(`Lỗi gửi lệnh: ${err?.message || 'Không xác định'}`);
+                      } finally {
+                        setTimeout(() => setTlBusy(false), 500);
+                      }
+                    }}
+                    className={`py-2 px-3 rounded-sm text-xs font-bold border transition-colors flex items-center justify-center gap-1.5 ${
+                      canStartTl && !tlBusy
+                        ? 'bg-indigo-700 hover:bg-indigo-800 text-white border-indigo-800 cursor-pointer shadow-xs'
+                        : 'bg-zinc-200 text-zinc-400 border-zinc-300 cursor-not-allowed'
+                    }`}
+                  >
+                    <Play className="w-3.5 h-3.5 shrink-0" />
+                    <span>Chạy Timelapse cả ngày</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="btn-stop-timelapse"
+                    disabled={!timelapse.active}
+                    onClick={async () => {
+                      if (!onStopTimelapse || !timelapse.active) return;
+                      try {
+                        await onStopTimelapse();
+                        setTlFeedback('Đã gửi lệnh Hủy Timelapse tức thời!');
+                      } catch (err) {
+                        setTlFeedback(`Lỗi hủy lệnh: ${err?.message || 'Không xác định'}`);
+                      }
+                    }}
+                    className={`py-2 px-3 rounded-sm text-xs font-bold border transition-colors flex items-center justify-center gap-1.5 ${
+                      timelapse.active
+                        ? 'bg-red-600 hover:bg-red-700 text-white border-red-700 cursor-pointer shadow-xs'
+                        : 'bg-white text-zinc-400 border-zinc-200 cursor-not-allowed'
+                    }`}
+                  >
+                    <Square className="w-3.5 h-3.5 shrink-0" />
+                    <span>Hủy tức thời</span>
+                  </button>
+                </div>
+
+                {/* Tiến độ trực tiếp khi đang mô phỏng */}
+                {timelapse.active && (
+                  <div data-testid="timelapse-progress-box" className="bg-white border border-indigo-200 rounded-xs p-2.5 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="font-bold text-indigo-900">
+                        {timelapse.date || tlDate.split('-').reverse().join('/')} · {timelapse.time || '--:--'}
+                      </span>
+                      <span className="font-medium text-zinc-700">{phaseLabel}</span>
+                    </div>
+                    <div className="w-full h-2 bg-zinc-200 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-indigo-600 transition-all duration-300"
+                        style={{ width: `${Math.max(3, Math.min(100, timelapse.progress || 0))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {tlFeedback && (
+                  <div className="text-[11px] font-medium px-2.5 py-1.5 rounded-xs border bg-white border-indigo-200 text-indigo-900">
+                    {tlFeedback}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* 5. THỬ NGHIỆM CHU TRÌNH NGỦ ĐÔNG & THỨC DẬY */}
           <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-sm space-y-2.5">

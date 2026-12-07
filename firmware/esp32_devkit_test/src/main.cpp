@@ -32,7 +32,7 @@
 #include <esp_system.h>
 #include <float.h>
 
-#define CURRENT_FIRMWARE_VERSION "2.3.25"
+#define CURRENT_FIRMWARE_VERSION "2.3.26"
 #define MANUAL_SERIAL_TEST_MODE 0
 #define MANUAL_SERIAL_KEEP_WIFI 0
 
@@ -124,6 +124,29 @@ volatile bool remoteTestWakeTrigger = false;
 volatile bool remoteResumeRealTrigger = false;
 volatile bool remoteDisableSleepTrigger = false;
 volatile bool remoteEnableSleepTrigger = false;
+enum TimelapsePhase : uint8_t {
+  TL_IDLE = 0,
+  TL_PSO_INIT = 1,
+  TL_TRACKING_DAY = 2,
+  TL_GOING_SLEEP = 3
+};
+volatile bool remoteTimelapseStartTrigger = false;
+volatile bool remoteTimelapseStopTrigger = false;
+volatile int remoteTimelapseYear = 2026;
+volatile int remoteTimelapseMonth = 12;
+volatile int remoteTimelapseDay = 7;
+volatile int remoteTimelapseStepMin = 15;
+bool timelapseActive = false;
+TimelapsePhase timelapsePhase = TL_IDLE;
+int tlYear = 2026;
+int tlMonth = 12;
+int tlDay = 7;
+int tlCurMin = 360;
+int tlStartMin = 360;
+int tlEndMin = 1080;
+int tlStepMin = 15;
+bool tlWaypointDispatched = false;
+unsigned long tlArriveMs = 0;
 bool isTestSleepMode = false;
 bool disableNightSleep = false;        // Cờ vô hiệu hóa chế độ ngủ đêm (Giữ bước vị trí chiều)
 uint32_t relayIntervalSec = 60;        // Chu kỳ đóng ngắt Relay đo Voc/Isc (mặc định 60s)
@@ -2960,16 +2983,12 @@ bool stepPositionControl(int axis, float targetDeg, uint32_t speedHz) {
   }
 }
 
-// Tính toán góc mục tiêu từ thiên văn NOAA & Hợp nhất Hybrid (Mục 4 & 5)
-bool computeSolarTrackingTargets(float &targetAz, float &targetEl, float &azSun,
-                                 float &elSun, float &zenithSun, float &ws,
-                                 bool &isDaylight) {
-  int y = 0, m = 0, d = 0, hh = 0, mm = 0, ss = 0;
-  float tC = 25.0f;
-  if (!readDS3231(y, m, d, hh, mm, ss, tC)) {
-    return false;
-  }
-
+// Helper tính góc mục tiêu NOAA Feedforward theo thời gian chỉ định (dùng chung cho Tracking & Timelapse)
+void computeNoaaAxisFeedforwardForTime(int y, int m, int d, int hh, int mm,
+                                         int ss, float &phiFeedforward,
+                                         float &elTiltRef, float &azSun,
+                                         float &elSun, float &zenithSun,
+                                         bool &isDaylight) {
   double lat = (double)ParamRegistry.get("PANEL_LATITUDE", 10.78816f);
   double lon = (double)ParamRegistry.get("PANEL_LONGITUDE", 106.66617f);
   double tz = (double)ParamRegistry.get("TIMEZONE_OFFSET", 7.0f);
@@ -2991,19 +3010,33 @@ bool computeSolarTrackingTargets(float &targetAz, float &targetEl, float &azSun,
                      ? baseAz
                      : (baseAz + (180.0f - maxAzLimit) * 0.5f);
 
-  float phiFeedforward = outAz.final_ref_deg;
+  phiFeedforward = outAz.final_ref_deg;
   if (azSun > baseAz && azSun <= flipAz) {
     phiFeedforward = 0.0f;
   }
   phiFeedforward = clampVal(phiFeedforward, 0.0f, maxAzLimit);
 
-  // Tính góc nghiêng mục tiêu có dấu cho Trục 2 Vít me theo chuẩn Thiên đỉnh (Zenith = 0°):
-  // - Trước ngưỡng lật trưa (azSun <= flipAz): +delta_zenith (nghiêng về phía CTHT 2, tối đa +59.5°)
-  // - Sau ngưỡng lật trưa (azSun > flipAz): -delta_zenith (nghiêng về phía ngược lại, tối đa -29.5°)
   float deltaZenith = 90.0f - elSun;
   if (deltaZenith < 0.0f) deltaZenith = 0.0f;
   float elTiltRaw = (azSun <= flipAz) ? (+deltaZenith) : (-deltaZenith);
-  float elTiltRef = clampVal(elTiltRaw, EL_MIN_SAFE_TILT_DEG, EL_MAX_SAFE_TILT_DEG);
+  elTiltRef = clampVal(elTiltRaw, EL_MIN_SAFE_TILT_DEG, EL_MAX_SAFE_TILT_DEG);
+}
+
+// Tính toán góc mục tiêu từ thiên văn NOAA & Hợp nhất Hybrid (Mục 4 & 5)
+bool computeSolarTrackingTargets(float &targetAz, float &targetEl, float &azSun,
+                                 float &elSun, float &zenithSun, float &ws,
+                                 bool &isDaylight) {
+  int y = 0, m = 0, d = 0, hh = 0, mm = 0, ss = 0;
+  float tC = 25.0f;
+  if (!readDS3231(y, m, d, hh, mm, ss, tC)) {
+    return false;
+  }
+
+  float phiFeedforward = 0.0f;
+  float elTiltRef = 0.0f;
+  computeNoaaAxisFeedforwardForTime(y, m, d, hh, mm, ss, phiFeedforward,
+                                    elTiltRef, azSun, elSun, zenithSun,
+                                    isDaylight);
 
   OpticalData opt = getLatestOpticalData();
   // Tính trọng số quang ws: mây mù/tối ngắt quang ws=0; trời nắng ws=1
@@ -3022,6 +3055,7 @@ bool computeSolarTrackingTargets(float &targetAz, float &targetEl, float &azSun,
   } else if (currentTrackSource == TRACK_SRC_HYBRID) {
     float zSens = ParamRegistry.get("HYBRID_Z_SENSITIVITY", 15.0f);
     float z2Sat = ParamRegistry.get("HYBRID_Z2_SAT_DEG", 6.0f);
+    float maxAzLimit = CFG_I_AZ_MAX_SOFT_LIMIT_DEG;
 
     float corrAz = clampVal(-ws * zSens * opt.normDiffAz, -z2Sat, z2Sat);
     float corrEl = clampVal(+ws * zSens * opt.normDiffEl, -z2Sat, z2Sat);
@@ -3344,6 +3378,18 @@ void pushTelemetryToFirebase() {
       }
       trk.set("displayState", maxBuf);
       trk.set("holdRemainSec", 0);
+    } else if (timelapseActive) {
+      char tlDisp[64];
+      if (timelapsePhase == TL_PSO_INIT) {
+        snprintf(tlDisp, sizeof(tlDisp), "TIMELAPSE %02d/%02d: CHẠY PSO...", tlDay, tlMonth);
+      } else if (timelapsePhase == TL_GOING_SLEEP) {
+        snprintf(tlDisp, sizeof(tlDisp), "TIMELAPSE %02d/%02d: VỀ NGỦ ZENITH", tlDay, tlMonth);
+      } else {
+        snprintf(tlDisp, sizeof(tlDisp), "TIMELAPSE %02d/%02d (%02d:%02d)",
+                 tlDay, tlMonth, tlCurMin / 60, tlCurMin % 60);
+      }
+      trk.set("displayState", tlDisp);
+      trk.set("holdRemainSec", 0);
     } else if (trackCyclePhase == TRACK_CYCLE_HOLD) {
       unsigned long holdDuration =
           (unsigned long)ParamRegistry.get("TRACK_INTERVAL_MS", 900000.0f);
@@ -3366,6 +3412,41 @@ void pushTelemetryToFirebase() {
       trk.set("holdRemainSec", 0);
     }
 #endif
+  }
+
+  // Telemetry chế độ mô phỏng Timelapse 1 ngày (chỉ dùng trong MANUAL, không ảnh hưởng AUTO)
+  const char *tlPhaseStr =
+      (timelapsePhase == TL_PSO_INIT)     ? "PSO_INIT"
+      : (timelapsePhase == TL_TRACKING_DAY) ? "TRACKING"
+      : (timelapsePhase == TL_GOING_SLEEP)  ? "SLEEPING"
+                                            : "IDLE";
+  trk.set("timelapseActive", timelapseActive);
+  trk.set("timelapsePhase", tlPhaseStr);
+  if (timelapseActive) {
+    char tlDateBuf[16];
+    char tlTimeBuf[12];
+    snprintf(tlDateBuf, sizeof(tlDateBuf), "%02d/%02d/%04d", tlDay, tlMonth, tlYear);
+    if (timelapsePhase == TL_GOING_SLEEP) {
+      snprintf(tlTimeBuf, sizeof(tlTimeBuf), "%02d:%02d", tlEndMin / 60, tlEndMin % 60);
+    } else {
+      snprintf(tlTimeBuf, sizeof(tlTimeBuf), "%02d:%02d", tlCurMin / 60, tlCurMin % 60);
+    }
+    int totalSpanMin = (tlEndMin > tlStartMin) ? (tlEndMin - tlStartMin) : 1;
+    int tlPct = 0;
+    if (timelapsePhase == TL_GOING_SLEEP) {
+      tlPct = 98;
+    } else if (timelapsePhase == TL_TRACKING_DAY) {
+      tlPct = clampVal(((tlCurMin - tlStartMin) * 95) / totalSpanMin, 5, 95);
+    } else if (timelapsePhase == TL_PSO_INIT) {
+      tlPct = 3;
+    }
+    trk.set("timelapseDate", tlDateBuf);
+    trk.set("timelapseTime", tlTimeBuf);
+    trk.set("timelapseProgress", tlPct);
+  } else {
+    trk.set("timelapseDate", "");
+    trk.set("timelapseTime", "");
+    trk.set("timelapseProgress", 0);
   }
 
   // Nguồn thuật toán bám (Mục 4 & 5): EPHEMERIS_ONLY, SENSOR_ONLY, HYBRID, NONE
@@ -3997,6 +4078,7 @@ void checkRemoteFirebaseCommands() {
           st = jsonData.boolValue;
         }
         if (st && !isEmergencyCoverActive) {
+          remoteTimelapseStopTrigger = true;
           remoteEmergencyTrigger = true;
           shouldAck = true;
         } else if (!st && isEmergencyCoverActive) {
@@ -4008,6 +4090,7 @@ void checkRemoteFirebaseCommands() {
       else if (cmd.equalsIgnoreCase("re_home") ||
                cmd.equalsIgnoreCase("home")) {
         if (!isEmergencyCoverActive) {
+          remoteTimelapseStopTrigger = true;
           remoteHomeTrigger = true;
           shouldAck = true;
           Serial.println(">> [REMOTE] Nhan lenh HOME lai toan bo he thong!");
@@ -4019,6 +4102,7 @@ void checkRemoteFirebaseCommands() {
       // LỆNH NGỦ ĐÊM / THỨC DẬY TỪ XA
       else if (cmd.equalsIgnoreCase("sleep")) {
         if (!isEmergencyCoverActive) {
+          remoteTimelapseStopTrigger = true;
           remoteManualOverride = false;
           remoteSleepTrigger = true;
           shouldAck = true;
@@ -4028,6 +4112,7 @@ void checkRemoteFirebaseCommands() {
       } else if (cmd.equalsIgnoreCase("wake") ||
                  cmd.equalsIgnoreCase("wakeup")) {
         if (!isEmergencyCoverActive) {
+          remoteTimelapseStopTrigger = true;
           remoteManualOverride = false;
           remoteWakeTrigger = true;
           shouldAck = true;
@@ -4038,6 +4123,7 @@ void checkRemoteFirebaseCommands() {
       // LỆNH TEST NGỦ (HOME -> VÀO THẾ NGỦ NGAY LẬP TỨC, KHÔNG ẢNH HƯỞNG GIỜ RTC)
       else if (cmd.equalsIgnoreCase("test_sleep")) {
         if (!isEmergencyCoverActive) {
+          remoteTimelapseStopTrigger = true;
           remoteManualOverride = false;
           remoteTestSleepTrigger = true;
           shouldAck = true;
@@ -4047,6 +4133,7 @@ void checkRemoteFirebaseCommands() {
       // LỆNH TEST WAKE UP (CHỈ KHẢ DỤNG KHI ĐANG NGỦ -> HOME -> ĐÓN BÌNH MINH)
       else if (cmd.equalsIgnoreCase("test_wake") || cmd.equalsIgnoreCase("test_wakeup")) {
         if (!isEmergencyCoverActive) {
+          remoteTimelapseStopTrigger = true;
           remoteManualOverride = false;
           remoteTestWakeTrigger = true;
           shouldAck = true;
@@ -4055,6 +4142,7 @@ void checkRemoteFirebaseCommands() {
       }
       // LỆNH QUAY VỀ TRẠNG THÁI THẬT (RESET / RESUME REAL STATE)
       else if (cmd.equalsIgnoreCase("resume_real") || cmd.equalsIgnoreCase("reset_real")) {
+        remoteTimelapseStopTrigger = true;
         remoteManualOverride = false;
         remoteResumeRealTrigger = true;
         shouldAck = true;
@@ -4063,6 +4151,7 @@ void checkRemoteFirebaseCommands() {
       // 3. LỆNH ĐƯA VỀ VỊ TRÍ NGHỈ (PARK)
       else if (cmd.equalsIgnoreCase("park")) {
         if (!isEmergencyCoverActive) {
+          remoteTimelapseStopTrigger = true;
           remoteManualOverride = false;
           remoteParkTrigger = true;
           shouldAck = true;
@@ -4076,6 +4165,7 @@ void checkRemoteFirebaseCommands() {
         if (jsonData.success) {
           String m = jsonData.stringValue;
           if (m.equalsIgnoreCase("MANUAL")) {
+            remoteTimelapseStopTrigger = true;
             remoteManualOverride = true;
             isTestSleepMode = false;
             currentTrackSource = TRACK_SRC_OFF;
@@ -4091,6 +4181,7 @@ void checkRemoteFirebaseCommands() {
             shouldAck = true;
           } else if (m.equalsIgnoreCase("AUTO")) {
             if (!isEmergencyCoverActive) {
+              remoteTimelapseStopTrigger = true;
               remoteManualOverride = false;
               isTestSleepMode = false;
               currentTrackSource = TRACK_SRC_HYBRID;
@@ -4104,6 +4195,7 @@ void checkRemoteFirebaseCommands() {
               shouldAck = true;
             }
           } else if (m.equalsIgnoreCase("PARK")) {
+            remoteTimelapseStopTrigger = true;
             remoteManualOverride = false;
             remoteParkTrigger = true;
             shouldAck = true;
@@ -4113,6 +4205,7 @@ void checkRemoteFirebaseCommands() {
       // 5. LỆNH ĐIỀU CHỈNH GÓC QUAY (JOG)
       else if (cmd.equalsIgnoreCase("jog")) {
         if (!isEmergencyCoverActive) {
+          remoteTimelapseStopTrigger = true;
           remoteManualOverride = true;
           isTestSleepMode = false;
           currentTrackSource = TRACK_SRC_OFF;
@@ -4165,6 +4258,7 @@ void checkRemoteFirebaseCommands() {
       // 6. LỆNH TEST DIR (QUAY CHẬM)
       else if (cmd.equalsIgnoreCase("test_dir")) {
         if (!isEmergencyCoverActive) {
+          remoteTimelapseStopTrigger = true;
           int ax = 1;
           json.get(jsonData, "axis");
           if (jsonData.success) {
@@ -4196,6 +4290,35 @@ void checkRemoteFirebaseCommands() {
       else if (cmd.equalsIgnoreCase("trigger_pso")) {
         remotePsoTrigger = true;
         shouldAck = true;
+      }
+      // 8A. LỆNH BẮT ĐẦU / HỦY MÔ PHỎNG TIMELAPSE 1 NGÀY LIÊN TỤC (CHỈ TRONG MANUAL)
+      else if (cmd.equalsIgnoreCase("start_timelapse")) {
+        if (isEmergencyCoverActive) {
+          Serial.println(">> [TIMELAPSE] Tu choi: he thong dang khoa Khan cap!");
+        } else if (currentTrackSource != TRACK_SRC_OFF) {
+          Serial.println(">> [TIMELAPSE] Tu choi: chi duoc phep kich hoat o che do THU CONG (MANUAL)!");
+        } else {
+          int y = 2026, m = 12, d = 7, stepM = 15;
+          if (json.get(jsonData, "year")) y = clampVal(jsonData.intValue, 2020, 2050);
+          if (json.get(jsonData, "month")) m = clampVal(jsonData.intValue, 1, 12);
+          if (json.get(jsonData, "day")) d = clampVal(jsonData.intValue, 1, 31);
+          if (json.get(jsonData, "stepMin")) stepM = clampVal(jsonData.intValue, 5, 60);
+          remoteTimelapseYear = y;
+          remoteTimelapseMonth = m;
+          remoteTimelapseDay = d;
+          remoteTimelapseStepMin = stepM;
+          remoteTimelapseStartTrigger = true;
+          remoteTimelapseStopTrigger = false;
+          Serial.printf(">> [REMOTE] Nhan lenh TIMELAPSE ngay %02d/%02d/%04d (buoc %d phut)\n",
+                        d, m, y, stepM);
+        }
+        shouldAck = true;
+      }
+      else if (cmd.equalsIgnoreCase("stop_timelapse")) {
+        remoteTimelapseStopTrigger = true;
+        remoteTimelapseStartTrigger = false;
+        shouldAck = true;
+        Serial.println(">> [REMOTE] Nhan lenh HUY TIMELAPSE tuc thoi!");
       }
       // 8B. LỆNH BẬT/TẮT VÔ HIỆU HÓA CHẾ ĐỘ NGỦ ĐÊM (GIỮ BƯỚC VỊ TRÍ CHIỀU)
       else if (cmd.equalsIgnoreCase("set_sleep_disabled") || cmd.equalsIgnoreCase("toggle_sleep_disabled")) {
@@ -7405,6 +7528,155 @@ void loop() {
     requestTelemetryPrint();
   }
 
+  // XỬ LÝ LỆNH MÔ PHỎNG TIMELAPSE 1 NGÀY LIÊN TỤC (PSO + FUZZY-PID, CHỈ TRONG MANUAL)
+  if (remoteTimelapseStopTrigger) {
+    remoteTimelapseStopTrigger = false;
+    remoteTimelapseStartTrigger = false;
+    if (timelapseActive) {
+      if (stepper1) stepper1->forceStop();
+      if (stepper2) stepper2->forceStop();
+      timelapseActive = false;
+      timelapsePhase = TL_IDLE;
+      tlWaypointDispatched = false;
+      stateM1 = STATE_IDLE;
+      stateM2 = STATE_IDLE;
+      if (systemFsmState == FSM_STATE_TRACKING) systemFsmState = FSM_STATE_IDLE;
+      telemetryDirty = true;
+      requestTelemetryPrint();
+      Serial.println("\n>> [TIMELAPSE ABORTED] Da huy mo phong Timelapse tuc thoi & dung 2 dong co!");
+    }
+  }
+
+  if (remoteTimelapseStartTrigger) {
+    remoteTimelapseStartTrigger = false;
+    if (isEmergencyCoverActive || currentTrackSource != TRACK_SRC_OFF ||
+        !homedAz || !homedEl || homingFault || stallFaultM1 || stallFaultM2) {
+      Serial.printf("\n>> [TIMELAPSE BLOCKED] Khong du dieu kien (Emergency=%d, Src=%d, Homed=%d/%d, Fault=%d/%d/%d)\n",
+                    isEmergencyCoverActive ? 1 : 0, (int)currentTrackSource,
+                    homedAz ? 1 : 0, homedEl ? 1 : 0,
+                    homingFault ? 1 : 0, stallFaultM1 ? 1 : 0, stallFaultM2 ? 1 : 0);
+    } else {
+      tlYear = remoteTimelapseYear;
+      tlMonth = remoteTimelapseMonth;
+      tlDay = remoteTimelapseDay;
+      tlStepMin = remoteTimelapseStepMin;
+
+      double lat = (double)ParamRegistry.get("PANEL_LATITUDE", 10.78816f);
+      double lon = (double)ParamRegistry.get("PANEL_LONGITUDE", 106.66617f);
+      double tz = (double)ParamRegistry.get("TIMEZONE_OFFSET", 7.0f);
+      solar::SolarPosition noonPos =
+          solar::SolarEphemeris::calculate(tlYear, tlMonth, tlDay, 12, 0, 0, tz, lat, lon);
+      tlStartMin = clampVal((int)noonPos.tracking_start_min, 330, 480);
+      tlEndMin = clampVal((int)noonPos.tracking_end_min, tlStartMin + 60, 1095);
+
+      timelapseActive = true;
+      timelapsePhase = TL_PSO_INIT;
+      tlCurMin = tlStartMin;
+      tlWaypointDispatched = false;
+      tlArriveMs = 0;
+      isTestSleepMode = false;
+      isMaxAzimuthReached = false;
+      if (systemFsmState == FSM_STATE_LIGHT_SLEEP ||
+          systemFsmState == FSM_STATE_PREP_SLEEP ||
+          systemFsmState == FSM_STATE_PARK) {
+        systemFsmState = FSM_STATE_IDLE;
+      }
+      telemetryDirty = true;
+      Serial.printf("\n>> [TIMELAPSE START] Ngay %02d/%02d/%04d | %02d:%02d -> %02d:%02d (buoc %dp) -> PSO + Fuzzy!\n",
+                    tlDay, tlMonth, tlYear,
+                    tlStartMin / 60, tlStartMin % 60,
+                    tlEndMin / 60, tlEndMin % 60,
+                    tlStepMin);
+    }
+  }
+
+  if (timelapseActive) {
+    if (isEmergencyCoverActive || currentTrackSource != TRACK_SRC_OFF ||
+        stallFaultM1 || stallFaultM2 || homingFault || !homedAz || !homedEl) {
+      if (stepper1) stepper1->forceStop();
+      if (stepper2) stepper2->forceStop();
+      timelapseActive = false;
+      timelapsePhase = TL_IDLE;
+      tlWaypointDispatched = false;
+      stateM1 = STATE_IDLE;
+      stateM2 = STATE_IDLE;
+      telemetryDirty = true;
+      Serial.println("\n>> [TIMELAPSE SAFETY STOP] Ngat mo phong do thay doi trang thai an toan!");
+    } else if (timelapsePhase == TL_PSO_INIT) {
+      systemFsmState = FSM_STATE_TRACKING;
+      Serial.println(">> [TIMELAPSE 1/3] Dang chay PSO toi uu bo he so PID cho ngay mo phong...");
+      runPsoOptimization();
+      timelapsePhase = TL_TRACKING_DAY;
+      tlWaypointDispatched = false;
+      tlArriveMs = 0;
+      telemetryDirty = true;
+    } else if (timelapsePhase == TL_TRACKING_DAY) {
+      systemFsmState = FSM_STATE_TRACKING;
+      if (!tlWaypointDispatched) {
+        float tAz = 0.0f, tEl = 0.0f, azS = 0.0f, elS = 0.0f, zenS = 0.0f;
+        bool isDay = false;
+        computeNoaaAxisFeedforwardForTime(
+            tlYear, tlMonth, tlDay, tlCurMin / 60, tlCurMin % 60, 0,
+            tAz, tEl, azS, elS, zenS, isDay);
+        liveSunAzimuth = azS;
+        liveSunElevation = elS;
+        liveTargetPhi = tAz;
+        liveTargetEpsilon = 90.0f - fabs(tEl);
+        stepPositionControl(1, tAz, 0);
+        stepPositionControl(2, tEl, 0);
+        tlWaypointDispatched = true;
+        tlArriveMs = 0;
+        telemetryDirty = true;
+      } else {
+        bool m1Done = (!stepper1 || !stepper1->isRunning());
+        bool m2Done = (!stepper2 || !stepper2->isRunning());
+        if (m1Done && m2Done) {
+          if (tlArriveMs == 0) {
+            tlArriveMs = millis();
+          } else if (millis() - tlArriveMs >= 120) {
+            tlCurMin += tlStepMin;
+            tlWaypointDispatched = false;
+            tlArriveMs = 0;
+            if (tlCurMin > tlEndMin) {
+              timelapsePhase = TL_GOING_SLEEP;
+              telemetryDirty = true;
+              Serial.println(">> [TIMELAPSE 2/3 -> 3/3] Het ngay -> Dua ve tu the ngu an toan (Az=0°, Zenith=0°)!");
+            }
+          }
+        }
+      }
+    } else if (timelapsePhase == TL_GOING_SLEEP) {
+      systemFsmState = FSM_STATE_PREP_SLEEP;
+      if (!tlWaypointDispatched) {
+        liveTargetPhi = 0.0f;
+        liveTargetEpsilon = 90.0f;
+        stepPositionControl(1, 0.0f, 0);
+        stepPositionControl(2, 0.0f, 0);
+        tlWaypointDispatched = true;
+        tlArriveMs = 0;
+        telemetryDirty = true;
+      } else {
+        bool m1Done = (!stepper1 || !stepper1->isRunning());
+        bool m2Done = (!stepper2 || !stepper2->isRunning());
+        if (m1Done && m2Done) {
+          if (tlArriveMs == 0) {
+            tlArriveMs = millis();
+          } else if (millis() - tlArriveMs >= 150) {
+            timelapseActive = false;
+            timelapsePhase = TL_IDLE;
+            tlWaypointDispatched = false;
+            stateM1 = STATE_IDLE;
+            stateM2 = STATE_IDLE;
+            systemFsmState = FSM_STATE_IDLE;
+            telemetryDirty = true;
+            requestTelemetryPrint();
+            Serial.println("\n>> [TIMELAPSE COMPLETE] Da hoan tat mo phong 1 ngay & ve tu the ngu an toan!");
+          }
+        }
+      }
+    }
+  }
+
   // XỬ LÝ LỆNH SLEEP / WAKE TỪ XA QUA FIREBASE
   if (remoteSleepTrigger) {
     remoteSleepTrigger = false;
@@ -7487,7 +7759,7 @@ void loop() {
       }
     }
     updateEsp2PowerBySchedule();
-    if (!remoteManualOverride) {
+    if (!remoteManualOverride && !timelapseActive) {
       int curY = 0, curM = 0, curD = 0, curH = 0, curMin = 0, curS = 0;
       float curTemp = 0.0f;
       if (readDS3231(curY, curM, curD, curH, curMin, curS, curTemp)) {

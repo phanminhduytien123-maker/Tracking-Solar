@@ -1231,6 +1231,38 @@ export default function App() {
     }
   };
 
+  const handleStartTimelapse = async (dateStr, stepMin = 15) => {
+    if (!dateStr) return false;
+    const parts = String(dateStr).split('-');
+    if (parts.length !== 3) return false;
+    const year = Number(parts[0]);
+    const month = Number(parts[1]);
+    const day = Number(parts[2]);
+    if (!year || !month || !day) return false;
+
+    if (dataSource === 'mock') {
+      const ok = mockEngineRef.current.startTimelapse(year, month, day, stepMin);
+      if (ok) {
+        setTelemetry(mockEngineRef.current.getNextState());
+      }
+      return ok;
+    } else if (dataSource === 'firebase') {
+      return await firebaseServiceRef.current.startTimelapse(year, month, day, stepMin);
+    }
+    return false;
+  };
+
+  const handleStopTimelapse = async () => {
+    if (dataSource === 'mock') {
+      mockEngineRef.current.stopTimelapse();
+      setTelemetry(mockEngineRef.current.getNextState());
+      return true;
+    } else if (dataSource === 'firebase') {
+      return await firebaseServiceRef.current.stopTimelapse();
+    }
+    return false;
+  };
+
   const handleEstop = () => {
     if (dataSource === 'mock') {
       mockEngineRef.current.setEstop(true);
@@ -1417,6 +1449,7 @@ export default function App() {
               location={selectedLocation}
               weatherData={weatherData}
               isActive={compactMode}
+              onStopTimelapse={handleStopTimelapse}
             />
           </div>
         )}
@@ -1443,6 +1476,8 @@ export default function App() {
         onCalibrate={handleCalibrate}
         onTriggerPso={handleTriggerPso}
         onPark={handlePark}
+        onStartTimelapse={handleStartTimelapse}
+        onStopTimelapse={handleStopTimelapse}
         onEstop={handleEstop}
         onReHome={handleReHome}
         onResetFault={handleResetFault}
