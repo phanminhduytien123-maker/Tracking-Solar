@@ -1,12 +1,39 @@
 // Mock Data Generator for Dual-Axis ĐỒ ÁN TỐT NGHIỆP: TRACKING SOLAR (Fuzzy-PID & PSO)
+import {
+  calculateNoaaSolarPosition,
+  computeMechanicalTargetsFromNoaa,
+  tiltSignedDegToElEncoder
+} from '../utils/solarMath';
+
+export const EXPERIMENT_START_FULL_DATE = '2026-11-01';
+export const EXPERIMENT_END_FULL_DATE = '2026-12-04';
+export const EXPERIMENT_END_DATE_STR = '04/12';
+
+export function isWithinExperimentWindow(item) {
+  if (!item) return false;
+  if (item.fullDate) {
+    return item.fullDate >= EXPERIMENT_START_FULL_DATE && item.fullDate <= EXPERIMENT_END_FULL_DATE;
+  }
+  const parts = String(item.date || '').split('/');
+  if (parts.length !== 2) return false;
+  const d = parseInt(parts[0], 10);
+  const m = parseInt(parts[1], 10);
+  if (Number.isNaN(d) || Number.isNaN(m)) return false;
+  if (m === 11) return d >= 1 && d <= 30;
+  if (m === 12) return d >= 1 && d <= 4;
+  return false;
+}
 
 function getExperimentDatesList() {
   const dates = [];
   const today = new Date();
   const startDate = new Date(2026, 10, 1); // 01/11/2026
+  const maxEndDate = new Date(2026, 11, 4); // 04/12/2026 (Đã hoàn tất đo đạc)
   const endDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   if (endDate < startDate) {
     endDate.setTime(startDate.getTime());
+  } else if (endDate > maxEndDate) {
+    endDate.setTime(maxEndDate.getTime());
   }
   const cur = new Date(startDate.getTime());
   while (cur <= endDate) {
@@ -196,12 +223,16 @@ export class MockTelemetryEngine {
       stepMin: 15,
       progress: 0
     };
+    this.manualElSignedTilt = null;
 
     this.lastTickTime = Date.now();
   }
 
   setMode(mode) {
     this.mode = mode;
+    if (mode !== 'MANUAL') {
+      this.manualElSignedTilt = null;
+    }
   }
 
   setAlgorithm(algo) {
@@ -214,6 +245,7 @@ export class MockTelemetryEngine {
 
   jog(axis, delta) {
     if (this.mode !== 'MANUAL') return;
+    this.manualElSignedTilt = null;
     if (axis === 'azimuth' || axis === 'AZ') {
       // Giới hạn mềm φ: [-120°, +120°]
       this.targetPhi = Math.max(-120, Math.min(120, this.targetPhi + delta));
@@ -231,6 +263,7 @@ export class MockTelemetryEngine {
 
   calibrate(type = 'noon') {
     if (type === 'zero' || type === 'home') {
+      this.manualElSignedTilt = null;
       this.phi = 0.0;
       this.epsilon = 90.0;
       this.targetPhi = 0.0;
@@ -250,6 +283,7 @@ export class MockTelemetryEngine {
 
   park() {
     this.stopTimelapse();
+    this.manualElSignedTilt = null;
     this.mode = 'PARK';
     this.targetPhi = 0.0; // Về công tắc Azimuth
     this.targetEpsilon = 90.0; // Về phẳng ngửa 90°
@@ -257,6 +291,7 @@ export class MockTelemetryEngine {
 
   startTimelapse(year, month, day, stepMin = 15) {
     if (this.mode !== 'MANUAL' || this.estop) return false;
+    this.manualElSignedTilt = null;
     this.triggerPSO();
     this.timelapse = {
       active: true,
@@ -278,6 +313,39 @@ export class MockTelemetryEngine {
     this.timelapse.active = false;
     this.timelapse.phase = 'IDLE';
     this.timelapse.progress = 0;
+  }
+
+  gotoSolarPosition({ year, month, day, hour, minute, lat, lon, tz }) {
+    if (this.mode !== 'MANUAL' || this.estop) return false;
+    this.stopTimelapse();
+    const targetDate = new Date(
+      Number(year) || 2026,
+      (Number(month) || 1) - 1,
+      Number(day) || 1,
+      Number(hour) || 0,
+      Number(minute) || 0,
+      0
+    );
+    const solar = calculateNoaaSolarPosition(targetDate, Number(lat), Number(lon), Number(tz));
+    if (!solar.isDaylight) {
+      this.phi = 0.0;
+      this.targetPhi = 0.0;
+      this.epsilon = 90.0;
+      this.targetEpsilon = 90.0;
+      this.manualElSignedTilt = 0.0;
+    } else {
+      const targets = computeMechanicalTargetsFromNoaa(solar.azimuthDeg, solar.elevationDeg);
+      this.phi = Number(targets.phiTarget.toFixed(1));
+      this.targetPhi = this.phi;
+      this.epsilon = Number(targets.epsilonTarget.toFixed(1));
+      this.targetEpsilon = this.epsilon;
+      this.manualElSignedTilt = targets.elTiltTarget;
+    }
+    this.azimuthEncoder = Math.round(this.phi * 20);
+    this.elevationEncoder = tiltSignedDegToElEncoder(this.manualElSignedTilt);
+    this.azimuthCommandPulses = Math.round(this.targetPhi * 20);
+    this.elevationCommandPulses = this.elevationEncoder;
+    return true;
   }
 
   _computeMockTimelapseTarget(year, month, day, totalMin) {
@@ -377,7 +445,11 @@ export class MockTelemetryEngine {
 
     // Encoder counts thật: K_enc = 20 count/độ
     this.azimuthEncoder = Math.round(this.phi * 20);
-    this.elevationEncoder = Math.round(this.epsilon * 20);
+    if (this.mode === 'MANUAL' && this.manualElSignedTilt !== null) {
+      this.elevationEncoder = tiltSignedDegToElEncoder(this.manualElSignedTilt);
+    } else {
+      this.elevationEncoder = Math.round(this.epsilon * 20);
+    }
     this.azimuthCommandPulses = Math.round(this.targetPhi * 20);
     this.elevationCommandPulses = Math.round(this.targetEpsilon * 20);
     const azStepLoss = this.azimuthCommandPulses - this.azimuthEncoder;

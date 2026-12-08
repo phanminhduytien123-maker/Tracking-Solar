@@ -11,151 +11,7 @@ import {
   getCompassDirectionName,
   computeSignedTiltFromTelemetry
 } from '../utils/formatters';
-
-/**
- * THUẬT TOÁN THIÊN VĂN FULL NOAA (Đồng bộ 100% với firmware/esp32_tracker_control/lib/solar_core/solar_ephemeris.cpp)
- */
-function calculateNoaaSolarPosition(dateObj, latDeg = 10.78816, lonDeg = 106.66617, tzOffsetHours = 7) {
-  const DEG_TO_RAD = Math.PI / 180.0;
-  const RAD_TO_DEG = 180.0 / Math.PI;
-  const degToRad = (d) => d * DEG_TO_RAD;
-  const radToDeg = (r) => r * RAD_TO_DEG;
-  const clampVal = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-  const wrap360 = (a) => {
-    let r = a % 360.0;
-    if (r < 0) r += 360.0;
-    return r;
-  };
-
-  const year = dateObj.getFullYear();
-  const month = dateObj.getMonth() + 1;
-  const day = dateObj.getDate();
-  const hour = dateObj.getHours();
-  const minute = dateObj.getMinutes();
-  const second = dateObj.getSeconds();
-
-  let y = year;
-  let m = month;
-  if (m <= 2) {
-    y -= 1;
-    m += 12;
-  }
-  const aTerm = Math.floor(y / 100);
-  const bTerm = 2 - aTerm + Math.floor(aTerm / 4);
-
-  const dayFraction = (hour + minute / 60.0 + second / 3600.0 - tzOffsetHours) / 24.0;
-  const jd =
-    Math.floor(365.25 * (y + 4716)) +
-    Math.floor(30.6001 * (m + 1)) +
-    day +
-    bTerm -
-    1524.5 +
-    dayFraction;
-
-  const t = (jd - 2451545.0) / 36525.0;
-
-  let l0 = wrap360(280.46646 + t * (36000.76983 + 0.0003032 * t));
-  let mAnomaly = wrap360(357.52911 + t * (35999.05029 - 0.0001537 * t));
-  const e = 0.016708634 - t * (0.000042037 + 0.0000001267 * t);
-
-  const mRad = degToRad(mAnomaly);
-  const c =
-    Math.sin(mRad) * (1.914602 - t * (0.004817 + 0.000014 * t)) +
-    Math.sin(2.0 * mRad) * (0.019993 - 0.000101 * t) +
-    Math.sin(3.0 * mRad) * 0.000289;
-
-  const sunTrueLon = l0 + c;
-  const omega = 125.04 - 1934.136 * t;
-  const lambda = sunTrueLon - 0.00569 - 0.00478 * Math.sin(degToRad(omega));
-
-  const eps0 = 23.0 + (26.0 + (21.448 - t * (46.815 + t * (0.00059 - t * 0.001813))) / 60.0) / 60.0;
-  const eps = eps0 + 0.00256 * Math.cos(degToRad(omega));
-
-  const epsRad = degToRad(eps);
-  const lambdaRad = degToRad(lambda);
-  const sinDelta = Math.sin(epsRad) * Math.sin(lambdaRad);
-  const deltaRad = Math.asin(clampVal(sinDelta, -1.0, 1.0));
-
-  let yParam = Math.tan(epsRad / 2.0);
-  yParam *= yParam;
-  const l0Rad = degToRad(l0);
-
-  const eot =
-    4.0 *
-    RAD_TO_DEG *
-    (yParam * Math.sin(2.0 * l0Rad) -
-      2.0 * e * Math.sin(mRad) +
-      4.0 * e * yParam * Math.sin(mRad) * Math.cos(2.0 * l0Rad) -
-      0.5 * yParam * yParam * Math.sin(4.0 * l0Rad) -
-      1.25 * e * e * Math.sin(2.0 * mRad));
-
-  const timeOffset = eot + 4.0 * lonDeg - 60.0 * tzOffsetHours;
-  let trueSolarTimeMin = (hour * 60.0 + minute + second / 60.0 + timeOffset) % 1440.0;
-  if (trueSolarTimeMin < 0) trueSolarTimeMin += 1440.0;
-
-  let hourAngleDeg = trueSolarTimeMin / 4.0 - 180.0;
-  if (hourAngleDeg < -180.0) hourAngleDeg += 360.0;
-
-  const haRad = degToRad(hourAngleDeg);
-  const latRad = degToRad(latDeg);
-
-  const cosZenith = clampVal(
-    Math.sin(latRad) * Math.sin(deltaRad) + Math.cos(latRad) * Math.cos(deltaRad) * Math.cos(haRad),
-    -1.0,
-    1.0
-  );
-  const zenithDeg = radToDeg(Math.acos(cosZenith));
-  const elRaw = 90.0 - zenithDeg;
-
-  let elCorrected = elRaw;
-  if (elRaw > -0.85) {
-    let rArcsec = 0.0;
-    if (elRaw > 5.0) {
-      const tanEl = Math.tan(degToRad(elRaw));
-      rArcsec = 58.1 / tanEl - 0.07 / Math.pow(tanEl, 3) + 0.000086 / Math.pow(tanEl, 5);
-    } else if (elRaw >= -0.575) {
-      rArcsec = 1735.0 + elRaw * (-518.2 + elRaw * (103.4 + elRaw * (-12.79 + elRaw * 0.711)));
-    } else {
-      rArcsec = -20.774 / Math.tan(degToRad(elRaw));
-    }
-    elCorrected += rArcsec / 3600.0;
-  }
-
-  const sinHa = Math.sin(haRad);
-  const cosHa = Math.cos(haRad);
-  const xAz = Math.cos(latRad) * Math.sin(deltaRad) - Math.sin(latRad) * Math.cos(deltaRad) * cosHa;
-  const yAz = -Math.cos(deltaRad) * sinHa;
-  const azFromNorth = wrap360(radToDeg(Math.atan2(yAz, xAz)));
-
-  const cosH0 =
-    (Math.cos(degToRad(90.833)) - Math.sin(latRad) * Math.sin(deltaRad)) /
-    (Math.cos(latRad) * Math.cos(deltaRad));
-  let solarNoonMin = (720.0 - 4.0 * lonDeg - eot + 60.0 * tzOffsetHours) % 1440.0;
-  if (solarNoonMin < 0) solarNoonMin += 1440.0;
-
-  let sunriseMin = 345;
-  let sunsetMin = 1065;
-  if (cosH0 >= -1.0 && cosH0 <= 1.0) {
-    const h0Deg = radToDeg(Math.acos(clampVal(cosH0, -1.0, 1.0)));
-    sunriseMin = Math.round(clampVal(solarNoonMin - 4.0 * h0Deg, 0, 1440));
-    sunsetMin = Math.round(clampVal(solarNoonMin + 4.0 * h0Deg, 0, 1440));
-  }
-
-  const formatMin = (mTotal) => {
-    const hh = Math.floor(mTotal / 60).toString().padStart(2, '0');
-    const mm = Math.floor(mTotal % 60).toString().padStart(2, '0');
-    return `${hh}:${mm}`;
-  };
-
-  return {
-    azimuthDeg: Math.round(azFromNorth * 10) / 10,
-    elevationDeg: Math.round(elCorrected * 10) / 10,
-    zenithDeg: Math.round((90.0 - elCorrected) * 10) / 10,
-    isDaylight: elCorrected >= 0,
-    sunriseStr: formatMin(sunriseMin),
-    sunsetStr: formatMin(sunsetMin)
-  };
-}
+import { calculateNoaaSolarPosition } from '../utils/solarMath';
 
 /**
  * Quy đổi tọa độ thiên văn NOAA sang không gian 3D thuần vật lý (bán cầu thiên cầu thực tế):
@@ -667,7 +523,9 @@ export default function CompactInteractiveTwin({
   location = null,
   weatherData = null,
   isActive = false,
-  onStopTimelapse = null
+  onStopTimelapse = null,
+  manualSolarPreview = null,
+  onClearManualSolarPreview = null
 }) {
   const INA226 = telemetry?.INA226 || {};
   const motors = telemetry?.motors || {};
@@ -705,18 +563,33 @@ export default function CompactInteractiveTwin({
     return () => clearInterval(timer);
   }, []);
 
-  // Tính vị trí Mặt trời theo thuật toán thiên văn NOAA thời gian thực (hoặc theo ngày/giờ Timelapse khi đang mô phỏng)
+  // Tính vị trí Mặt trời theo thuật toán thiên văn NOAA thời gian thực (hoặc Timelapse / Chọn thời gian & tọa độ thủ công)
   const noaaSun = useMemo(() => {
     let targetDate = new Date();
+    let targetLat = siteLat;
+    let targetLon = siteLon;
+    let targetTz = 7;
     if (tlActive && tlDateStr && tlTimeStr) {
       const [dd, mm, yyyy] = tlDateStr.split('/').map(Number);
       const [hh, min] = tlTimeStr.split(':').map(Number);
       if (yyyy > 2000 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31 && !isNaN(hh) && !isNaN(min)) {
         targetDate = new Date(yyyy, mm - 1, dd, hh, min, 0);
       }
+    } else if (manualSolarPreview) {
+      targetDate = new Date(
+        Number(manualSolarPreview.year),
+        Number(manualSolarPreview.month) - 1,
+        Number(manualSolarPreview.day),
+        Number(manualSolarPreview.hour),
+        Number(manualSolarPreview.minute),
+        0
+      );
+      targetLat = Number(manualSolarPreview.lat);
+      targetLon = Number(manualSolarPreview.lon);
+      targetTz = Number(manualSolarPreview.tz);
     }
-    return calculateNoaaSolarPosition(targetDate, siteLat, siteLon, 7);
-  }, [siteLat, siteLon, clockTick, tlActive, tlDateStr, tlTimeStr]);
+    return calculateNoaaSolarPosition(targetDate, targetLat, targetLon, targetTz);
+  }, [siteLat, siteLon, clockTick, tlActive, tlDateStr, tlTimeStr, manualSolarPreview]);
 
   // Phương vị địa lý thực tế (Compass Azimuth):
   // - Switch Home 1 đặt tại Nam (180°). Sáng (tilt > 0): 180° - φ (Đông -> Đông Nam -> Nam).
@@ -823,19 +696,39 @@ export default function CompactInteractiveTwin({
     sunRayLine.visible = noaaSun.isDaylight;
   }, [noaaSun]);
 
-  // Đồng bộ cung quỹ đạo Mặt trời NOAA khi đổi ngày trong chế độ mô phỏng Timelapse
+  // Đồng bộ cung quỹ đạo Mặt trời NOAA khi đổi ngày trong chế độ mô phỏng Timelapse hoặc Chọn thời gian & tọa độ
   useEffect(() => {
-    const { rebuildSolarArc } = sceneObjectsRef.current;
+    const { rebuildSolarArc, sunGroup } = sceneObjectsRef.current;
     if (!rebuildSolarArc) return;
+    let newSunriseAz = 110.4;
     if (tlActive && tlDateStr) {
       const [dd, mm, yyyy] = tlDateStr.split('/').map(Number);
       if (yyyy > 2000 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
-        rebuildSolarArc(new Date(yyyy, mm - 1, dd, 12, 0, 0));
-        return;
+        newSunriseAz = rebuildSolarArc(new Date(yyyy, mm - 1, dd, 12, 0, 0), siteLat, siteLon, 7);
+      } else {
+        newSunriseAz = rebuildSolarArc(new Date(), siteLat, siteLon, 7);
       }
+    } else if (manualSolarPreview) {
+      newSunriseAz = rebuildSolarArc(
+        new Date(
+          Number(manualSolarPreview.year),
+          Number(manualSolarPreview.month) - 1,
+          Number(manualSolarPreview.day),
+          12,
+          0,
+          0
+        ),
+        Number(manualSolarPreview.lat),
+        Number(manualSolarPreview.lon),
+        Number(manualSolarPreview.tz)
+      );
+    } else {
+      newSunriseAz = rebuildSolarArc(new Date(), siteLat, siteLon, 7);
     }
-    rebuildSolarArc(new Date());
-  }, [tlActive, tlDateStr]);
+    if (sunGroup?.userData) {
+      sunGroup.userData.sunriseAzDeg = newSunriseAz;
+    }
+  }, [tlActive, tlDateStr, manualSolarPreview, siteLat, siteLon]);
 
   // Đồng bộ bật/tắt môi trường sân thượng & la bàn tương ứng
   useEffect(() => {
@@ -1078,7 +971,7 @@ export default function CompactInteractiveTwin({
       solarArcDisposables.texs.length = 0;
     };
 
-    const rebuildSolarArc = (arcDateInput = new Date()) => {
+    const rebuildSolarArc = (arcDateInput = new Date(), arcLat = siteLat, arcLon = siteLon, arcTz = 7) => {
       clearSolarArc();
       const arcPoints = [];
       const sampleDate = new Date(arcDateInput.getTime());
@@ -1086,11 +979,11 @@ export default function CompactInteractiveTwin({
       let localSunriseAz = 110.4;
       const keyHourPoints = new Map();
 
-      for (let h = 5.0; h <= 19.0; h += 0.25) {
+      for (let h = 0.0; h <= 24.0; h += 0.25) {
         const hh = Math.floor(h);
         const mm = Math.round((h - hh) * 60);
         sampleDate.setHours(hh, mm, 0, 0);
-        const p = calculateNoaaSolarPosition(sampleDate, siteLat, siteLon, 7);
+        const p = calculateNoaaSolarPosition(sampleDate, arcLat, arcLon, arcTz);
 
         if (prevSample && prevSample.elevationDeg <= 0 && p.elevationDeg > 0) {
           const frac = -prevSample.elevationDeg / (p.elevationDeg - prevSample.elevationDeg);
@@ -3219,6 +3112,33 @@ export default function CompactInteractiveTwin({
               className="ml-1 px-2 py-0.5 rounded-full bg-red-600 hover:bg-red-700 text-white font-bold text-[11px] cursor-pointer transition-colors"
             >
               Hủy
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* NHÃN MÔ PHỎNG BẦU TRỜI NOAA THEO THỜI GIAN & TỌA ĐỘ THỦ CÔNG */}
+      {!tlActive && manualSolarPreview && (
+        <div
+          data-testid="compact-goto-solar-pill"
+          className="absolute top-14 sm:top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-sky-950/90 text-white backdrop-blur-md border border-sky-400/60 rounded-full px-3 py-1.5 shadow-xl text-xs whitespace-nowrap"
+        >
+          <span className="w-2 h-2 rounded-full bg-sky-400 shrink-0" />
+          <span className="font-bold">
+            NOAA · {String(manualSolarPreview.day).padStart(2, '0')}/{String(manualSolarPreview.month).padStart(2, '0')}/{manualSolarPreview.year}{' '}
+            {String(manualSolarPreview.hour).padStart(2, '0')}:{String(manualSolarPreview.minute).padStart(2, '0')}
+          </span>
+          <span className="font-mono text-sky-200">
+            ({Number(manualSolarPreview.lat).toFixed(2)}°, {Number(manualSolarPreview.lon).toFixed(2)}°)
+          </span>
+          {onClearManualSolarPreview && (
+            <button
+              type="button"
+              data-testid="btn-compact-clear-solar-preview"
+              onClick={onClearManualSolarPreview}
+              className="ml-1 px-2 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-white font-bold text-[11px] cursor-pointer transition-colors"
+            >
+              Về thực tế
             </button>
           )}
         </div>

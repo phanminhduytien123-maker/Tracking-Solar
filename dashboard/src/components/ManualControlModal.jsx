@@ -19,9 +19,13 @@ import {
   Zap,
   Play,
   Square,
-  Calendar
+  Calendar,
+  Compass,
+  MapPin,
+  Clock
 } from 'lucide-react';
-import { formatSignedNumber, formatValueOrDash, formatDecimal, computeSignedTiltFromTelemetry } from '../utils/formatters';
+import { formatSignedNumber, formatValueOrDash, formatDecimal, computeSignedTiltFromTelemetry, getCompassDirectionName } from '../utils/formatters';
+import { calculateNoaaSolarPosition, computeMechanicalTargetsFromNoaa, SOLAR_LOCATION_PRESETS } from '../utils/solarMath';
 
 function HelpTip({ text }) {
   return (
@@ -56,6 +60,10 @@ export default function ManualControlModal({
   onResumeReal,
   onStartTimelapse,
   onStopTimelapse,
+  onGotoSolarPosition,
+  siteLocation = null,
+  manualSolarPreview = null,
+  onClearManualSolarPreview,
   onSetSleepDisabled,
   onSetLampAutoDisabled,
   onSetLampManualState,
@@ -80,6 +88,19 @@ export default function ManualControlModal({
   const [tlStepMin, setTlStepMin] = useState(15);
   const [tlBusy, setTlBusy] = useState(false);
   const [tlFeedback, setTlFeedback] = useState(null);
+  const [gotoDate, setGotoDate] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  });
+  const [gotoTime, setGotoTime] = useState(() => {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  });
+  const [gotoLat, setGotoLat] = useState(() => String(siteLocation?.lat ?? 10.78816));
+  const [gotoLon, setGotoLon] = useState(() => String(siteLocation?.lon ?? 106.66617));
+  const [gotoTz, setGotoTz] = useState('7');
+  const [gotoBusy, setGotoBusy] = useState(false);
+  const [gotoFeedback, setGotoFeedback] = useState(null);
   const jogTimerRef = useRef(null);
   const cooldownTimerRef = useRef(null);
   const relayCooldownTimerRef = useRef(null);
@@ -507,6 +528,375 @@ export default function ManualControlModal({
               </div>
             )}
           </div>
+
+          {/* 3B. QUAY TỚI VỊ TRÍ MẶT TRỜI THEO THỜI GIAN & TỌA ĐỘ (THỦ CÔNG) */}
+          {(() => {
+            const parsedLat = parseFloat(String(gotoLat).replace(',', '.'));
+            const parsedLon = parseFloat(String(gotoLon).replace(',', '.'));
+            const parsedTz = parseFloat(String(gotoTz).replace(',', '.'));
+            const dateParts = String(gotoDate || '').split('-').map(Number);
+            const timeParts = String(gotoTime || '').split(':').map(Number);
+
+            const dateValid =
+              dateParts.length === 3 &&
+              dateParts[0] >= 2020 &&
+              dateParts[0] <= 2050 &&
+              dateParts[1] >= 1 &&
+              dateParts[1] <= 12 &&
+              dateParts[2] >= 1 &&
+              dateParts[2] <= 31;
+            const timeValid =
+              timeParts.length >= 2 &&
+              !Number.isNaN(timeParts[0]) &&
+              !Number.isNaN(timeParts[1]) &&
+              timeParts[0] >= 0 &&
+              timeParts[0] <= 23 &&
+              timeParts[1] >= 0 &&
+              timeParts[1] <= 59;
+            const coordValid =
+              !Number.isNaN(parsedLat) &&
+              parsedLat >= -90 &&
+              parsedLat <= 90 &&
+              !Number.isNaN(parsedLon) &&
+              parsedLon >= -180 &&
+              parsedLon <= 180 &&
+              !Number.isNaN(parsedTz) &&
+              parsedTz >= -12 &&
+              parsedTz <= 14;
+            const inputsValid = dateValid && timeValid && coordValid;
+
+            const previewSolar = inputsValid
+              ? calculateNoaaSolarPosition(
+                  new Date(dateParts[0], dateParts[1] - 1, dateParts[2], timeParts[0], timeParts[1], 0),
+                  parsedLat,
+                  parsedLon,
+                  parsedTz
+                )
+              : null;
+            const previewTargets =
+              previewSolar && previewSolar.isDaylight
+                ? computeMechanicalTargetsFromNoaa(previewSolar.azimuthDeg, previewSolar.elevationDeg)
+                : { phiTarget: 0, elTiltTarget: 0, epsilonTarget: 90, isFlipped: false, clampedAz: false, clampedEl: false };
+
+            const canGotoSolar =
+              isManual && !system?.emergencyActive && !isExperimentLocked && inputsValid && !gotoBusy;
+
+            const handleGotoSubmit = async () => {
+              if (!canGotoSolar || !onGotoSolarPosition || !inputsValid) return;
+              setGotoBusy(true);
+              setGotoFeedback(null);
+              const payload = {
+                year: dateParts[0],
+                month: dateParts[1],
+                day: dateParts[2],
+                hour: timeParts[0],
+                minute: timeParts[1],
+                lat: parsedLat,
+                lon: parsedLon,
+                tz: parsedTz,
+                isDaylight: Boolean(previewSolar?.isDaylight)
+              };
+              try {
+                const ok = await onGotoSolarPosition(payload);
+                if (ok === false) {
+                  setGotoFeedback({
+                    type: 'error',
+                    text: 'Không thể gửi lệnh quay tới vị trí Mặt trời — kiểm tra chế độ Thủ công hoặc kết nối!'
+                  });
+                } else {
+                  const dStr = `${String(payload.day).padStart(2, '0')}/${String(payload.month).padStart(2, '0')}/${payload.year}`;
+                  const tStr = `${String(payload.hour).padStart(2, '0')}:${String(payload.minute).padStart(2, '0')}`;
+                  setGotoFeedback({
+                    type: 'ok',
+                    text: previewSolar?.isDaylight
+                      ? `Đã gửi lệnh quay tới ${dStr} ${tStr} (φ=${formatDecimal(previewTargets.phiTarget, 1)}°, nghiêng=${formatSignedNumber(previewTargets.elTiltTarget, 1, '°')}).`
+                      : `Đã gửi lệnh quay (${dStr} ${tStr}): Mặt trời dưới chân trời → đưa về tư thế nghỉ Zenith (0°).`
+                  });
+                }
+              } catch (err) {
+                setGotoFeedback({
+                  type: 'error',
+                  text: `Lỗi gửi lệnh: ${err?.message || 'Không xác định'}`
+                });
+              } finally {
+                setTimeout(() => setGotoBusy(false), 500);
+              }
+            };
+
+            return (
+              <div data-testid="goto-solar-panel" className="p-3 bg-sky-50/50 border border-sky-200 rounded-sm space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-sky-200/80">
+                  <div>
+                    <span className="text-xs font-bold text-zinc-900 flex items-center gap-1.5">
+                      <Compass className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                      <span>3B. Quay tới vị trí Mặt trời theo Thời gian &amp; Tọa độ (Thủ công)</span>
+                      <HelpTip text="Chỉ khả dụng ở chế độ Thủ công (MANUAL). Nhập ngày/giờ và tọa độ (Vĩ độ, Kinh độ, UTC) để tính toán NOAA chuẩn xác và quay 2 trục thật đến góc đón nắng tương ứng mà không ghi đè tọa độ gốc của giàn pin." />
+                    </span>
+                    {!isManual && (
+                      <div className="flex flex-wrap items-center gap-2 mt-1">
+                        <span className="text-[11px] text-amber-700">
+                          (Chỉ khả dụng ở chế độ <b>Thủ công</b> — hiện đang ở <b>{mode || 'AUTO'}</b>)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onSetMode && onSetMode('MANUAL')}
+                          className="px-2 py-0.5 text-[11px] font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-xs cursor-pointer"
+                        >
+                          Chuyển sang Thủ công
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {manualSolarPreview && (
+                    <span className="px-2 py-0.5 rounded-xs text-[11px] font-semibold border bg-sky-700 text-white border-sky-800">
+                      ĐANG XEM MÔ PHỎNG NOAA
+                    </span>
+                  )}
+                </div>
+
+                {/* Ngày & Giờ */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <div className="sm:col-span-4 flex items-center gap-1.5">
+                    <label htmlFor="goto-solar-date" className="text-xs font-semibold text-zinc-700 shrink-0">
+                      Ngày:
+                    </label>
+                    <input
+                      id="goto-solar-date"
+                      data-testid="input-goto-date"
+                      type="date"
+                      value={gotoDate}
+                      onChange={(e) => setGotoDate(e.target.value)}
+                      className="w-full px-2 py-1 text-xs bg-white border border-zinc-300 rounded-xs font-mono text-zinc-900"
+                    />
+                  </div>
+                  <div className="sm:col-span-3 flex items-center gap-1.5">
+                    <label htmlFor="goto-solar-time" className="text-xs font-semibold text-zinc-700 shrink-0 flex items-center gap-1">
+                      <Clock className="w-3 h-3 text-zinc-500" />
+                      <span>Giờ:</span>
+                    </label>
+                    <input
+                      id="goto-solar-time"
+                      data-testid="input-goto-time"
+                      type="time"
+                      value={gotoTime}
+                      onChange={(e) => setGotoTime(e.target.value)}
+                      className="w-full px-2 py-1 text-xs bg-white border border-zinc-300 rounded-xs font-mono text-zinc-900"
+                    />
+                  </div>
+                  <div className="sm:col-span-5 flex flex-wrap items-center gap-1 sm:justify-end">
+                    <span className="text-[11px] text-zinc-600 font-medium mr-0.5">Giờ nhanh:</span>
+                    {['07:30', '12:00', '15:30'].map((tOpt) => (
+                      <button
+                        key={tOpt}
+                        type="button"
+                        onClick={() => setGotoTime(tOpt)}
+                        className={`px-2 py-1 text-[11px] font-mono font-semibold border rounded-xs cursor-pointer ${
+                          gotoTime === tOpt
+                            ? 'bg-zinc-900 text-white border-zinc-900'
+                            : 'bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-50'
+                        }`}
+                      >
+                        {tOpt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Vĩ độ, Kinh độ, UTC */}
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label htmlFor="goto-solar-lat" className="text-[11px] font-semibold text-zinc-700 block mb-0.5">
+                      Vĩ độ Lat (°)
+                    </label>
+                    <input
+                      id="goto-solar-lat"
+                      data-testid="input-goto-lat"
+                      type="number"
+                      step="0.0001"
+                      min="-90"
+                      max="90"
+                      value={gotoLat}
+                      onChange={(e) => setGotoLat(e.target.value)}
+                      className="w-full px-2 py-1 text-xs bg-white border border-zinc-300 rounded-xs font-mono text-zinc-900"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="goto-solar-lon" className="text-[11px] font-semibold text-zinc-700 block mb-0.5">
+                      Kinh độ Lon (°)
+                    </label>
+                    <input
+                      id="goto-solar-lon"
+                      data-testid="input-goto-lon"
+                      type="number"
+                      step="0.0001"
+                      min="-180"
+                      max="180"
+                      value={gotoLon}
+                      onChange={(e) => setGotoLon(e.target.value)}
+                      className="w-full px-2 py-1 text-xs bg-white border border-zinc-300 rounded-xs font-mono text-zinc-900"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="goto-solar-tz" className="text-[11px] font-semibold text-zinc-700 block mb-0.5">
+                      Múi giờ (UTC)
+                    </label>
+                    <input
+                      id="goto-solar-tz"
+                      data-testid="input-goto-tz"
+                      type="number"
+                      step="0.5"
+                      min="-12"
+                      max="14"
+                      value={gotoTz}
+                      onChange={(e) => setGotoTz(e.target.value)}
+                      className="w-full px-2 py-1 text-xs bg-white border border-zinc-300 rounded-xs font-mono text-zinc-900"
+                    />
+                  </div>
+                </div>
+
+                {/* Preset tọa độ nhanh */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-zinc-600 font-medium inline-flex items-center gap-1">
+                    <MapPin className="w-3 h-3 text-sky-700" />
+                    Tọa độ nhanh:
+                  </span>
+                  {SOLAR_LOCATION_PRESETS.map((preset) => {
+                    const effectiveLat = preset.id === 'hcm' && siteLocation?.lat ? Number(siteLocation.lat) : preset.lat;
+                    const effectiveLon = preset.id === 'hcm' && siteLocation?.lon ? Number(siteLocation.lon) : preset.lon;
+                    const isSelected =
+                      !Number.isNaN(parsedLat) &&
+                      !Number.isNaN(parsedLon) &&
+                      Math.abs(parsedLat - effectiveLat) < 0.01 &&
+                      Math.abs(parsedLon - effectiveLon) < 0.01;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        data-testid={`preset-loc-${preset.id}`}
+                        onClick={() => {
+                          setGotoLat(String(effectiveLat));
+                          setGotoLon(String(effectiveLon));
+                          setGotoTz(String(preset.tz));
+                        }}
+                        className={`px-2 py-1 text-[11px] font-medium border rounded-xs transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-sky-700 text-white border-sky-700'
+                            : 'bg-white hover:bg-zinc-50 text-zinc-700 border-zinc-300'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Xem trước NOAA & góc mục tiêu 2 trục */}
+                {inputsValid && previewSolar ? (
+                  <div data-testid="goto-solar-preview" className="bg-white border border-sky-200 rounded-xs p-2.5 space-y-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                      <div>
+                        <span className="text-zinc-500 block">Phương vị NOAA</span>
+                        <span className="font-bold text-zinc-900 font-mono">
+                          {formatDecimal(previewSolar.azimuthDeg, 1)}° ({getCompassDirectionName(previewSolar.azimuthDeg)})
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-zinc-500 block">Góc nâng NOAA</span>
+                        <span className="font-bold text-zinc-900 font-mono">
+                          {formatSignedNumber(previewSolar.elevationDeg, 1, '°')}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-zinc-500 block">Bình minh / Hoàng hôn</span>
+                        <span className="font-semibold text-zinc-800 font-mono">
+                          {previewSolar.sunriseStr} – {previewSolar.sunsetStr}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-zinc-500 block">Mục tiêu 2 trục</span>
+                        <span className="font-bold text-sky-800 font-mono">
+                          φ={formatDecimal(previewTargets.phiTarget, 1)}° · {formatSignedNumber(previewTargets.elTiltTarget, 1, '°')}
+                        </span>
+                        <span className="text-[10px] text-zinc-500 block font-mono">
+                          (ε={formatDecimal(previewTargets.epsilonTarget, 1)}°)
+                        </span>
+                      </div>
+                    </div>
+
+                    {!previewSolar.isDaylight && (
+                      <div className="text-[11px] font-medium px-2 py-1 rounded-xs bg-amber-50 border border-amber-200 text-amber-800">
+                        Mặt trời dưới đường chân trời (El &lt; 0°) → giàn pin sẽ về tư thế nghỉ Zenith (φ=0,0° · nghiêng ±0,0°).
+                      </div>
+                    )}
+
+                    {previewSolar.isDaylight && (previewTargets.isFlipped || previewTargets.clampedAz || previewTargets.clampedEl) && (
+                      <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold">
+                        {previewTargets.isFlipped && (
+                          <span className="px-1.5 py-0.5 rounded-xs bg-indigo-50 text-indigo-800 border border-indigo-200">
+                            Lật trục chiều (Az &gt; 180°)
+                          </span>
+                        )}
+                        {(previewTargets.clampedAz || previewTargets.clampedEl) && (
+                          <span className="px-1.5 py-0.5 rounded-xs bg-amber-50 text-amber-800 border border-amber-200">
+                            Kẹp giới hạn mềm{previewTargets.clampedAz ? ' Trục 1' : ''}{previewTargets.clampedEl ? ' Trục 2' : ''}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-xs px-2.5 py-1.5">
+                    Giá trị ngày, giờ hoặc tọa độ không hợp lệ (Lat ∈ [-90, 90], Lon ∈ [-180, 180], UTC ∈ [-12, 14]).
+                  </div>
+                )}
+
+                {/* Nút Quay tới vị trí này & Về bầu trời thực tế */}
+                <div className={`grid grid-cols-1 ${manualSolarPreview ? 'sm:grid-cols-2' : ''} gap-2`}>
+                  <button
+                    type="button"
+                    data-testid="btn-goto-solar"
+                    disabled={!canGotoSolar}
+                    onClick={handleGotoSubmit}
+                    className={`py-2 px-3 rounded-sm text-xs font-bold border transition-colors flex items-center justify-center gap-1.5 ${
+                      canGotoSolar
+                        ? 'bg-sky-700 hover:bg-sky-800 text-white border-sky-800 cursor-pointer shadow-xs'
+                        : 'bg-zinc-200 text-zinc-400 border-zinc-300 cursor-not-allowed'
+                    }`}
+                  >
+                    <Compass className="w-3.5 h-3.5 shrink-0" />
+                    <span>Quay tới vị trí này</span>
+                  </button>
+
+                  {manualSolarPreview && onClearManualSolarPreview && (
+                    <button
+                      type="button"
+                      data-testid="btn-clear-solar-preview"
+                      onClick={() => {
+                        onClearManualSolarPreview();
+                        setGotoFeedback({ type: 'info', text: 'Đã đưa mô hình 3D về bầu trời thực tế hiện tại.' });
+                      }}
+                      className="py-2 px-3 rounded-sm text-xs font-bold border bg-white hover:bg-zinc-50 text-zinc-800 border-zinc-300 cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                      <span>Về bầu trời thực tế</span>
+                    </button>
+                  )}
+                </div>
+
+                {gotoFeedback && (
+                  <div className={`text-[11px] font-medium px-2.5 py-1.5 rounded-xs border ${
+                    gotoFeedback.type === 'error'
+                      ? 'bg-red-50 text-red-700 border-red-200'
+                      : gotoFeedback.type === 'ok'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-white text-sky-900 border-sky-200'
+                  }`}>
+                    {gotoFeedback.text}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* 4. TÁC VỤ BẢO VỆ & XÁC NHẬN */}
           <div className="space-y-2">

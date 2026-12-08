@@ -15,13 +15,32 @@ import {
   MockTelemetryEngine,
   generate30DaysHistory,
   generateRealistic30DaysDataset,
-  generateIntradayProfile
+  generateIntradayProfile,
+  EXPERIMENT_END_FULL_DATE,
+  EXPERIMENT_END_DATE_STR,
+  isWithinExperimentWindow
 } from './services/mockDataService';
 import { ESP32CommunicationService } from './services/esp32Service';
 import { FirebaseSolarService, getCleanZeroTelemetry, resolveWeatherNote } from './services/firebaseService';
 import { fetchLiveWeather, getFallbackWeatherData, HCMC_COORDINATES } from './services/weatherService';
 import { checkUserLoginAllowedAsync } from './services/userService';
 import { Sun, Cloud, CloudRain, CloudLightning, Moon, Sparkles, MapPin } from 'lucide-react';
+
+function getLocalFullDateStr(dateObj = new Date()) {
+  const yyyy = dateObj.getFullYear();
+  const mm = (dateObj.getMonth() + 1).toString().padStart(2, '0');
+  const dd = dateObj.getDate().toString().padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function getDefaultExperimentDateStr(dateObj = new Date()) {
+  if (getLocalFullDateStr(dateObj) > EXPERIMENT_END_FULL_DATE) {
+    return EXPERIMENT_END_DATE_STR;
+  }
+  const dd = dateObj.getDate().toString().padStart(2, '0');
+  const mm = (dateObj.getMonth() + 1).toString().padStart(2, '0');
+  return `${dd}/${mm}`;
+}
 
 export default function App() {
   // Authentication State
@@ -99,6 +118,7 @@ export default function App() {
   const [isExperimentLocked, setIsExperimentLocked] = useState(() => {
     return localStorage.getItem('solar_experiment_locked') === 'true';
   });
+  const [manualSolarPreview, setManualSolarPreview] = useState(null);
 
   const closeAllModals = () => {
     setIsDetailsModalOpen(false);
@@ -290,15 +310,8 @@ export default function App() {
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          // Xóa bỏ hoàn toàn các ngày tháng 10, giữ từ 01/11 trở đi (bao gồm tháng 12+)
-          const filtered = parsed.filter((item) => {
-            if (!item) return false;
-            if (item.fullDate) return item.fullDate >= '2026-11-01';
-            const parts = (item.date || '').split('/');
-            const d = parseInt(parts[0], 10);
-            const m = parseInt(parts[1], 10);
-            return parts.length === 2 && ((m === 11 && d >= 1) || m > 11);
-          });
+          // Khóa chu kỳ dữ liệu cố định từ 01/11/2026 tới 04/12/2026 (34 ngày)
+          const filtered = parsed.filter(isWithinExperimentWindow);
           // Bảo vệ ngày 09/11 nếu bị lưu nhầm mức thấp hoặc 0 Wh
           const d09 = filtered.find(d => d.date === '09/11');
           if (d09 && (!d09.trackingWh || d09.trackingWh < 50)) {
@@ -391,14 +404,8 @@ export default function App() {
     openSettingsTab('data_history');
   };
   const [allIntradayProfiles, setAllIntradayProfiles] = useState({});
-  const [availableHistoryDates, setAvailableHistoryDates] = useState(() => {
-    const now = new Date();
-    return [`${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')}`];
-  });
-  const [selectedIntradayDate, setSelectedIntradayDate] = useState(() => {
-    const now = new Date();
-    return `${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')}`;
-  });
+  const [availableHistoryDates, setAvailableHistoryDates] = useState(() => [getDefaultExperimentDateStr()]);
+  const [selectedIntradayDate, setSelectedIntradayDate] = useState(() => getDefaultExperimentDateStr());
   const selectedIntradayDateRef = useRef(selectedIntradayDate);
   useEffect(() => {
     selectedIntradayDateRef.current = selectedIntradayDate;
@@ -574,11 +581,12 @@ export default function App() {
             }
             setTelemetry(nextTelemetry);
 
-            // Update real-time intraday curve with live data (chỉ cập nhật khi đang xem đúng ngày hôm nay)
+            // Update real-time intraday curve with live data (chỉ cập nhật khi còn trong chu kỳ đo <= 04/12 và đang xem đúng ngày hôm nay)
             const now = new Date();
+            const todayFullDate = getLocalFullDateStr(now);
             const todayStr = `${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')}`;
             const currentHour = now.getHours();
-            if (currentHour >= 5 && currentHour <= 19 && selectedIntradayDateRef.current === todayStr) {
+            if (todayFullDate <= EXPERIMENT_END_FULL_DATE && currentHour >= 5 && currentHour <= 19 && selectedIntradayDateRef.current === todayStr) {
               const timeSlot = `${currentHour.toString().padStart(2, '0')}:${now.getMinutes() < 30 ? '00' : '30'}`;
               setIntradayData((prev) => {
                 return prev.map((item) => {
@@ -636,15 +644,8 @@ export default function App() {
                   };
                 });
 
-                // Lọc bỏ sạch sẽ các ngày tháng 10, giữ từ 01/11 tới ngày mới nhất (bao gồm tháng 12+)
-                merged = merged.filter((item) => {
-                  if (!item) return false;
-                  if (item.fullDate) return item.fullDate >= '2026-11-01';
-                  const parts = (item.date || '').split('/');
-                  const d = parseInt(parts[0], 10);
-                  const m = parseInt(parts[1], 10);
-                  return parts.length === 2 && ((m === 11 && d >= 1) || m > 11);
-                });
+                // Lọc giữ đúng chu kỳ đo 01/11 - 04/12 (34 ngày)
+                merged = merged.filter(isWithinExperimentWindow);
 
                 const lastIdx = merged.length - 1;
                 if (lastIdx >= 0 && prev && prev.length > 0) {
@@ -658,14 +659,17 @@ export default function App() {
             }
             if (allProfiles && typeof allProfiles === 'object') {
               setAllIntradayProfiles(allProfiles);
-              const now = new Date();
-              const todayStr = `${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')}`;
-              const activeDate = selectedIntradayDateRef.current || todayStr;
+              let activeDate = selectedIntradayDateRef.current;
               if (dates && dates.length > 0) {
-                setAvailableHistoryDates(dates.includes(activeDate) ? dates : [activeDate, ...dates]);
+                setAvailableHistoryDates(dates);
+                if (!activeDate || !dates.includes(activeDate)) {
+                  activeDate = dates[0];
+                  selectedIntradayDateRef.current = activeDate;
+                  setSelectedIntradayDate(activeDate);
+                }
               }
               // Giữ nguyên ngày người dùng đang chọn khi Firebase cập nhật định kỳ
-              if (allProfiles[activeDate]) {
+              if (activeDate && allProfiles[activeDate]) {
                 setIntradayData(allProfiles[activeDate]);
               }
             }
@@ -692,11 +696,12 @@ export default function App() {
         const nextState = mockEngineRef.current.getNextState();
         setTelemetry(nextState);
 
-        // Update real-time intraday curve (chỉ cập nhật khi đang xem đúng ngày hôm nay)
+        // Update real-time intraday curve (chỉ cập nhật khi còn trong chu kỳ đo <= 04/12 và đang xem đúng ngày hôm nay)
         const now = new Date();
+        const todayFullDate = getLocalFullDateStr(now);
         const todayStr = `${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')}`;
         const currentHour = now.getHours();
-        if (currentHour >= 5 && currentHour <= 19 && selectedIntradayDateRef.current === todayStr) {
+        if (todayFullDate <= EXPERIMENT_END_FULL_DATE && currentHour >= 5 && currentHour <= 19 && selectedIntradayDateRef.current === todayStr) {
           const timeSlot = `${currentHour.toString().padStart(2, '0')}:${now.getMinutes() < 30 ? '00' : '30'}`;
           setIntradayData((prev) => {
             return prev.map((item) => {
@@ -730,6 +735,7 @@ export default function App() {
 
     const midnightCheckTimer = setInterval(() => {
       const now = new Date();
+      if (getLocalFullDateStr(now) > EXPERIMENT_END_FULL_DATE) return;
       const currentDay = now.getDate();
       if (currentDay !== lastDay) {
         lastDay = currentDay;
@@ -745,6 +751,7 @@ export default function App() {
   // Sync today's accumulated energy to the latest day entry in history30Days
   // CHỈ CỘNG DỒN KHI DỮ LIỆU LÀ TỪ THIẾT BỊ THẬT (source === 'device'), ĐANG LIVE VÀ THUỘC ĐÚNG NGÀY HÔM NAY!
   useEffect(() => {
+    if (getLocalFullDateStr() > EXPERIMENT_END_FULL_DATE) return; // Đã kết thúc đo sau 04/12: không ghi đè sản lượng ngày cuối khi demo live
     const isRealDevice = telemetry?.system?.source === 'device' && !telemetry?.system?.isMock && dataSource !== 'mock';
     const isLive = telemetry?.system?.connStatus === 'LIVE' || telemetry?.INA226?.tracking?.connStatus === 'LIVE';
     const lastUpd = telemetry?.INA226?.tracking?.lastUpdate;
@@ -877,6 +884,9 @@ export default function App() {
   // Command Handlers
   const handleSetMode = (mode) => {
     optimisticModeRef.current = { mode, until: Date.now() + 12000 };
+    if (mode !== 'MANUAL') {
+      setManualSolarPreview(null);
+    }
     if (dataSource === 'mock') {
       mockEngineRef.current.setMode(mode);
     } else if (dataSource === 'firebase') {
@@ -956,6 +966,7 @@ export default function App() {
   };
 
   const handleResumeReal = () => {
+    setManualSolarPreview(null);
     if (dataSource === 'firebase') {
       firebaseServiceRef.current.resumeReal();
     }
@@ -1222,6 +1233,7 @@ export default function App() {
   };
 
   const handlePark = () => {
+    setManualSolarPreview(null);
     if (dataSource === 'mock') {
       mockEngineRef.current.park();
     } else if (dataSource === 'firebase') {
@@ -1232,6 +1244,7 @@ export default function App() {
   };
 
   const handleStartTimelapse = async (dateStr, stepMin = 15) => {
+    setManualSolarPreview(null);
     if (!dateStr) return false;
     const parts = String(dateStr).split('-');
     if (parts.length !== 3) return false;
@@ -1261,6 +1274,24 @@ export default function App() {
       return await firebaseServiceRef.current.stopTimelapse();
     }
     return false;
+  };
+
+  const handleGotoSolarPosition = async (params) => {
+    if (!params) return false;
+    const { year, month, day, hour, minute, lat, lon, tz } = params;
+    let ok = false;
+    if (dataSource === 'mock') {
+      ok = mockEngineRef.current.gotoSolarPosition({ year, month, day, hour, minute, lat, lon, tz });
+      if (ok) {
+        setTelemetry(mockEngineRef.current.getNextState());
+      }
+    } else if (dataSource === 'firebase') {
+      ok = await firebaseServiceRef.current.gotoSolarPosition({ year, month, day, hour, minute, lat, lon, tz });
+    }
+    if (ok) {
+      setManualSolarPreview({ year, month, day, hour, minute, lat, lon, tz });
+    }
+    return ok;
   };
 
   const handleEstop = () => {
@@ -1450,6 +1481,8 @@ export default function App() {
               weatherData={weatherData}
               isActive={compactMode}
               onStopTimelapse={handleStopTimelapse}
+              manualSolarPreview={manualSolarPreview}
+              onClearManualSolarPreview={() => setManualSolarPreview(null)}
             />
           </div>
         )}
@@ -1478,6 +1511,10 @@ export default function App() {
         onPark={handlePark}
         onStartTimelapse={handleStartTimelapse}
         onStopTimelapse={handleStopTimelapse}
+        onGotoSolarPosition={handleGotoSolarPosition}
+        siteLocation={selectedLocation}
+        manualSolarPreview={manualSolarPreview}
+        onClearManualSolarPreview={() => setManualSolarPreview(null)}
         onEstop={handleEstop}
         onReHome={handleReHome}
         onResetFault={handleResetFault}

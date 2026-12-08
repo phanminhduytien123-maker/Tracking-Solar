@@ -2,7 +2,14 @@
 // TUÂN THỦ NGUYÊN TẮC: CHỈ HIỂN THỊ, KHÔNG TỰ TÍNH LẠI HẰNG SỐ VẬT LÝ, PHÂN BIỆT THẬT/GIẢ
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getDatabase, ref, onValue, set, update, off, remove } from 'firebase/database';
-import { generate30DaysHistory, generateIntradayProfile } from './mockDataService';
+import {
+  generate30DaysHistory,
+  generateIntradayProfile,
+  EXPERIMENT_START_FULL_DATE,
+  EXPERIMENT_END_FULL_DATE,
+  EXPERIMENT_END_DATE_STR,
+  isWithinExperimentWindow
+} from './mockDataService';
 
 export const LIVE_PUSH_INTERVAL_MS = 1000; // Tạm: Chu kỳ đẩy trực tiếp dự kiến từ firmware (1s)
 export const STALE_THRESHOLD_MS = 25000; // 25 giây (chống chập chờn khi mạng WiFi jitter) -> Dữ liệu bắt đầu CŨ
@@ -368,7 +375,7 @@ export class FirebaseSolarService {
         if (this.latestRawData && this.latestRawData.history) {
           this.processHistory(this.latestRawData.history, this.latestRawData.tracking, true, this.latestRawData.static);
         } else if (this.onHistory) {
-          const filteredCustom = customVal.filter(item => !item.fullDate || item.fullDate >= '2026-11-01');
+          const filteredCustom = customVal.filter(isWithinExperimentWindow);
           this.onHistory(filteredCustom, null, null);
         }
       } else {
@@ -502,6 +509,8 @@ export class FirebaseSolarService {
     const byDay = {};
     const now = new Date();
     const todayStr = `${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')}`;
+    const todayFullDate = `${now.getFullYear()}-${(now.getMonth() + 1).toString().padStart(2, '0')}-${now.getDate().toString().padStart(2, '0')}`;
+    const isTodayInExperiment = todayFullDate >= EXPERIMENT_START_FULL_DATE && todayFullDate <= EXPERIMENT_END_FULL_DATE;
 
     Object.entries(historyData).forEach(([tsKey, rec]) => {
       if (!rec || typeof rec !== 'object') return;
@@ -510,12 +519,14 @@ export class FirebaseSolarService {
       const d = new Date(ts * 1000);
       const dd = String(d.getDate()).padStart(2, '0');
       const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const fullDate = `${d.getFullYear()}-${mm}-${dd}`;
+      if (fullDate < EXPERIMENT_START_FULL_DATE || fullDate > EXPERIMENT_END_FULL_DATE) return;
       const dayKey = `${dd}/${mm}`;
 
       if (!byDay[dayKey]) {
         byDay[dayKey] = {
           date: dayKey,
-          fullDate: `${d.getFullYear()}-${mm}-${dd}`,
+          fullDate,
           maxTrk: 0,
           maxSta: 0,
           sumTrk: 0,
@@ -626,7 +637,7 @@ export class FirebaseSolarService {
     // 1. Cập nhật tích lũy theo ngày (historyList)
     Object.values(byDay).forEach((dayInfo) => {
       let idx = dateIndexMap.get(dayInfo.date);
-      if (idx === undefined && dayInfo.fullDate && dayInfo.fullDate >= '2026-11-01') {
+      if (idx === undefined && dayInfo.fullDate && dayInfo.fullDate >= EXPERIMENT_START_FULL_DATE && dayInfo.fullDate <= EXPERIMENT_END_FULL_DATE) {
         idx = historyList.length;
         historyList.push({
           date: dayInfo.date,
@@ -658,7 +669,7 @@ export class FirebaseSolarService {
         let trkWh = dayInfo.maxTrk < 5.0 ? dayInfo.sumTrk : dayInfo.maxTrk;
         let staWh = dayInfo.maxSta < 5.0 ? dayInfo.sumSta : dayInfo.maxSta;
 
-        if (dayInfo.date === todayStr) {
+        if (isTodayInExperiment && dayInfo.date === todayStr) {
           if (trackingData && trackingData.dailyEnergyWh) {
             const liveTrkWh = Number(trackingData.dailyEnergyWh || 0);
             if (liveTrkWh > trkWh) trkWh = liveTrkWh;
@@ -723,9 +734,11 @@ export class FirebaseSolarService {
     const allIntradayProfiles = {};
     const availableDates = Object.keys(byDay).sort((a, b) => parseDayKeyVal(b) - parseDayKeyVal(a));
 
-    // Đảm bảo luôn có ngày hôm nay trong danh sách
-    if (!availableDates.includes(todayStr)) {
+    // Đảm bảo có ngày hiện tại nếu vẫn đang trong chu kỳ đo (01/11 - 04/12), hoặc fallback về 04/12
+    if (isTodayInExperiment && !availableDates.includes(todayStr)) {
       availableDates.unshift(todayStr);
+    } else if (availableDates.length === 0) {
+      availableDates.push(EXPERIMENT_END_DATE_STR);
     }
 
     availableDates.forEach((dKey) => {
@@ -811,19 +824,10 @@ export class FirebaseSolarService {
       });
     }
 
-    // LỌC CHU KỲ DỮ LIỆU: Bắt đầu tính từ ngày 01/11/2026 tới ngày mới nhất (xóa sạch toàn bộ tháng 10)
-    historyList = historyList.filter(item => {
-      if (item.fullDate) return item.fullDate >= '2026-11-01';
-      const parts = (item.date || '').split('/');
-      if (parts.length === 2) {
-        const d = parseInt(parts[0], 10);
-        const m = parseInt(parts[1], 10);
-        if (m === 11) return d >= 1;
-        if (m > 11) return true;
-        return false;
-      }
-      return true;
-    }).sort((a, b) => String(a.fullDate || '').localeCompare(String(b.fullDate || '')));
+    // LỌC CHU KỲ DỮ LIỆU: Khóa cố định chu kỳ đo từ 01/11/2026 tới 04/12/2026 (34 ngày)
+    historyList = historyList
+      .filter(isWithinExperimentWindow)
+      .sort((a, b) => String(a.fullDate || '').localeCompare(String(b.fullDate || '')));
 
     if (this.onHistory) {
       this.onHistory(historyList, allIntradayProfiles, availableDates);
@@ -1661,6 +1665,20 @@ export class FirebaseSolarService {
 
   async stopTimelapse() {
     return this.sendCommand({ cmd: 'stop_timelapse' });
+  }
+
+  async gotoSolarPosition({ year, month, day, hour, minute, lat, lon, tz }) {
+    return this.sendCommand({
+      cmd: 'goto_solar',
+      year: Number(year),
+      month: Number(month),
+      day: Number(day),
+      hour: Number(hour),
+      minute: Number(minute),
+      lat: Number(lat),
+      lon: Number(lon),
+      tz: Number(tz)
+    });
   }
 
   async setSleepDisabled(disabled) {
