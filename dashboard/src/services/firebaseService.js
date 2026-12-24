@@ -1,7 +1,7 @@
 // Firebase Realtime Database Service for Dual-Axis Solar Tracking DATN
 // TUÂN THỦ NGUYÊN TẮC: CHỈ HIỂN THỊ, KHÔNG TỰ TÍNH LẠI HẰNG SỐ VẬT LÝ, PHÂN BIỆT THẬT/GIẢ
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getDatabase, ref, onValue, set, update, off, remove } from 'firebase/database';
+import { getDatabase, ref, onValue, set, update, off } from 'firebase/database';
 import {
   generate30DaysHistory,
   generateIntradayProfile,
@@ -1579,20 +1579,6 @@ export class FirebaseSolarService {
     };
   }
 
-  // Clear all data on Firebase node /solar (Chỉ chạy khi có xác nhận)
-  async clearAllData() {
-    if (!this.db) return false;
-    try {
-      const solarRef = ref(this.db, 'solar');
-      await remove(solarRef);
-      console.log('[Firebase] Successfully cleared /solar node');
-      return true;
-    } catch (err) {
-      console.error('[Firebase Clear Error]', err);
-      return false;
-    }
-  }
-
   // Gửi lệnh điều khiển từ xa với ID, TTL và ack flag
   async sendCommand(commandObj) {
     if (!this.db) {
@@ -1982,35 +1968,6 @@ export class FirebaseSolarService {
       return true;
     } catch (err) {
       console.error('[Firebase Confirm SiteConfig Error]', err);
-      return false;
-    }
-  }
-
-  async saveCustomHistory30d(historyList) {
-    if (!this.db) {
-      console.warn('[Firebase] Database not connected');
-      return false;
-    }
-    try {
-      const histRef = ref(this.db, 'solar/custom_history_30d');
-      await set(histRef, historyList);
-      this.customHistoryData = historyList;
-      return true;
-    } catch (err) {
-      console.error('[Firebase Save Custom History Error]', err);
-      return false;
-    }
-  }
-
-  async removeCustomHistory30d() {
-    if (!this.db) return false;
-    try {
-      const histRef = ref(this.db, 'solar/custom_history_30d');
-      await remove(histRef);
-      this.customHistoryData = null;
-      return true;
-    } catch (err) {
-      console.error('[Firebase Remove Custom History Error]', err);
       return false;
     }
   }

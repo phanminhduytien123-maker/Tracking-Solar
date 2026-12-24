@@ -38,13 +38,10 @@ const RANGE_OPTIONS = [
 export default function ChartsSection({
   intradayData,
   history30Days = [],
-  onClearCharts,
-  isAdmin = false,
   themeMode = 'light',
   availableDates = [],
   selectedIntradayDate = '',
-  onSelectIntradayDate = null,
-  onOpenDataSettings = null
+  onSelectIntradayDate = null
 }) {
   const [historyRange, setHistoryRange] = useState(1);
   const [expandedChart, setExpandedChart] = useState(null); // 'intraday' | 'history' | 'correlation'
@@ -828,16 +825,6 @@ export default function ChartsSection({
             >
               Xuất CSV {`(${history30Days.length} ngày)`}
             </button>
-
-            {isAdmin && onOpenDataSettings && (
-              <button
-                onClick={() => onOpenDataSettings()}
-                className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-sm cursor-pointer shadow-xs transition-colors"
-                title="Mở tab cài đặt để chỉnh sửa dữ liệu"
-              >
-                Tùy biến dữ liệu
-              </button>
-            )}
           </div>
         </div>
 
@@ -1160,13 +1147,12 @@ export default function ChartsSection({
                   </th>
                   <th className="py-3 px-3.5 whitespace-nowrap">Ghi chú</th>
                   <th className="py-3 px-3.5 text-center whitespace-nowrap">Trạng thái</th>
-                  {isAdmin && onOpenDataSettings && <th className="py-3 px-3.5 text-center whitespace-nowrap">Thao tác</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 text-sm">
                 {filteredTableData.length === 0 ? (
                   <tr>
-                    <td colSpan={15} className="py-8 text-center text-zinc-400 dark:text-slate-400">
+                    <td colSpan={14} className="py-8 text-center text-zinc-400 dark:text-slate-400">
                       Không tìm thấy bản ghi nào phù hợp với bộ lọc.
                     </td>
                   </tr>
@@ -1232,17 +1218,6 @@ export default function ChartsSection({
                             </span>
                           )}
                         </td>
-                        {isAdmin && onOpenDataSettings && (
-                          <td className="py-3 px-3.5 text-center whitespace-nowrap">
-                            <button
-                              onClick={() => onOpenDataSettings(row.date)}
-                              className="px-2.5 py-0.5 text-xs font-bold text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline cursor-pointer whitespace-nowrap"
-                              title={`Chỉnh sửa dữ liệu ngày ${row.date}`}
-                            >
-                              Sửa
-                            </button>
-                          </td>
-                        )}
                       </tr>
                     );
                   })

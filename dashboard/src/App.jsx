@@ -14,7 +14,6 @@ import SignInPage from './components/SignInPage';
 import {
   MockTelemetryEngine,
   generate30DaysHistory,
-  generateRealistic30DaysDataset,
   generateIntradayProfile,
   EXPERIMENT_END_FULL_DATE,
   EXPERIMENT_END_DATE_STR,
@@ -343,66 +342,6 @@ export default function App() {
     }
     return baseHistory;
   });
-  const [targetEditDate, setTargetEditDate] = useState(null);
-
-  const handleUpdateDayData = (updatedRecord) => {
-    setHistory30Days((prev) => {
-      const next = prev.map((item) => (item.date === updatedRecord.date ? updatedRecord : item));
-      localStorage.setItem('solar_custom_history_30d', JSON.stringify(next));
-      if (firebaseServiceRef.current && firebaseServiceRef.current.saveCustomHistory30d) {
-        firebaseServiceRef.current.saveCustomHistory30d(next);
-      }
-      return next;
-    });
-  };
-
-  const handleDeleteDayData = (dateStr) => {
-    setHistory30Days((prev) => {
-      const next = prev.filter((item) => item.date !== dateStr);
-      localStorage.setItem('solar_custom_history_30d', JSON.stringify(next));
-      if (firebaseServiceRef.current && firebaseServiceRef.current.saveCustomHistory30d) {
-        firebaseServiceRef.current.saveCustomHistory30d(next);
-      }
-      return next;
-    });
-  };
-
-  const handleAddDayData = (newRecord) => {
-    setHistory30Days((prev) => {
-      const next = [...prev, newRecord];
-      localStorage.setItem('solar_custom_history_30d', JSON.stringify(next));
-      if (firebaseServiceRef.current && firebaseServiceRef.current.saveCustomHistory30d) {
-        firebaseServiceRef.current.saveCustomHistory30d(next);
-      }
-      return next;
-    });
-  };
-
-  const handleResetHistoryData = () => {
-    localStorage.removeItem('solar_custom_history_30d');
-    if (firebaseServiceRef.current && firebaseServiceRef.current.removeCustomHistory30d) {
-      firebaseServiceRef.current.removeCustomHistory30d();
-    }
-    setHistory30Days(generate30DaysHistory());
-  };
-
-  const handleLoadRealisticDataset = () => {
-    const dataset = generateRealistic30DaysDataset();
-    localStorage.setItem('solar_custom_history_30d', JSON.stringify(dataset));
-    if (firebaseServiceRef.current && firebaseServiceRef.current.saveCustomHistory30d) {
-      firebaseServiceRef.current.saveCustomHistory30d(dataset);
-    }
-    setHistory30Days(dataset);
-  };
-
-  const handleOpenDataSettings = (dateStr = null) => {
-    if (authSession?.role !== 'admin') {
-      alert('Tính năng tùy biến dữ liệu chỉ dành cho tài khoản Quản trị viên (Admin). Tài khoản khách chỉ có quyền giám sát số liệu.');
-      return;
-    }
-    setTargetEditDate(dateStr);
-    openSettingsTab('data_history');
-  };
   const [allIntradayProfiles, setAllIntradayProfiles] = useState({});
   const [availableHistoryDates, setAvailableHistoryDates] = useState(() => [getDefaultExperimentDateStr()]);
   const [selectedIntradayDate, setSelectedIntradayDate] = useState(() => getDefaultExperimentDateStr());
@@ -722,12 +661,6 @@ export default function App() {
 
     return () => clearInterval(timer);
   }, [dataSource, refreshRate]);
-
-  // Action: Clear / Reset Chart Data
-  const handleClearCharts = () => {
-    setIntradayData(generateIntradayProfile());
-    setHistory30Days(generate30DaysHistory());
-  };
 
   // Automatic Midnight (00:00) Reset Scheduler: tự động đặt lại dữ liệu đồ thị về 0 lúc 0h mỗi ngày
   useEffect(() => {
@@ -1446,8 +1379,6 @@ export default function App() {
             <ChartsSection
               intradayData={intradayData}
               history30Days={history30Days}
-              onClearCharts={handleClearCharts}
-              isAdmin={authSession?.role === 'admin'}
               themeMode={themeMode}
               availableDates={availableHistoryDates}
               selectedIntradayDate={selectedIntradayDate}
@@ -1460,7 +1391,6 @@ export default function App() {
                   setIntradayData(generateIntradayProfile());
                 }
               }}
-              onOpenDataSettings={handleOpenDataSettings}
             />
           </section>
         </div>
@@ -1566,13 +1496,6 @@ export default function App() {
         onConfirmLocation={handleConfirmSiteLocation}
         weatherData={weatherData}
         initialTab={settingsInitialTab}
-        history30Days={history30Days}
-        onUpdateDayData={handleUpdateDayData}
-        onDeleteDayData={handleDeleteDayData}
-        onAddDayData={handleAddDayData}
-        onResetHistoryData={handleResetHistoryData}
-        onLoadRealisticDataset={handleLoadRealisticDataset}
-        targetEditDate={targetEditDate}
         onSetSleepDisabled={handleSetSleepDisabled}
         onSetRelayInterval={handleSetRelayInterval}
         onSetLampAutoDisabled={handleSetLampAutoDisabled}
