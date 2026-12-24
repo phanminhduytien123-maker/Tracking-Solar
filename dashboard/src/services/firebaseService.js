@@ -275,6 +275,7 @@ export class FirebaseSolarService {
     this.lastStaticUpdateCount = 0;
     this.lastVocNodeRawUpdate = null;
     this.lastVocNodeReceivedTime = 0;
+    this.lastVocNodeUpdateCount = 0;
     this.latestRawData = null;
     this.watchdogTimer = null;
     this.pingTimer = null;
@@ -411,10 +412,11 @@ export class FirebaseSolarService {
 
           // Cập nhật mốc thời gian nhận dữ liệu mới cho Node Voc/Isc (ESP32 #2)
           if (data.voc_isc_node) {
-            let vocUpdate = data.voc_isc_node.updated_at || data.voc_isc_node.cycles_count || now;
-            if (vocUpdate !== this.lastVocNodeRawUpdate || !this.lastVocNodeReceivedTime) {
+            let vocUpdate = data.voc_isc_node.updated_at || data.voc_isc_node.cycles_count || null;
+            if (vocUpdate !== null && (vocUpdate !== this.lastVocNodeRawUpdate || !this.lastVocNodeReceivedTime)) {
               this.lastVocNodeRawUpdate = vocUpdate;
               this.lastVocNodeReceivedTime = now;
+              this.lastVocNodeUpdateCount = (this.lastVocNodeUpdateCount || 0) + 1;
             }
           }
 
@@ -1288,12 +1290,21 @@ export class FirebaseSolarService {
 
     const esp1Online = (trkConnStatus === 'LIVE');
     let vocNodeAgeMs = Infinity;
-    if (this.lastVocNodeReceivedTime > 0) {
-      vocNodeAgeMs = Math.max(0, now - this.lastVocNodeReceivedTime);
-    } else if (vocIscNode.updated_at && Number(vocIscNode.updated_at) > 1700000000000) {
-      vocNodeAgeMs = Math.max(0, serverTimeNow - Number(vocIscNode.updated_at));
+    if (fbData.voc_isc_node && Object.keys(fbData.voc_isc_node).length > 0) {
+      if (this.lastVocNodeReceivedTime > 0) {
+        vocNodeAgeMs = Math.max(0, now - this.lastVocNodeReceivedTime);
+      }
+      // Nếu mới tải trang lần đầu (< 2 lần nhận gói mới), bắt buộc kiểm tra tuổi dữ liệu theo đồng hồ server Firebase
+      if ((this.lastVocNodeUpdateCount || 0) < 2) {
+        const vocUpdatedAt = Number(vocIscNode.updated_at || 0);
+        if (vocUpdatedAt > 1700000000000) {
+          vocNodeAgeMs = Math.max(0, serverTimeNow - vocUpdatedAt);
+        } else {
+          vocNodeAgeMs = Infinity;
+        }
+      }
     }
-    const esp2Online = esp2PowerOn && Boolean(vocIscNode.online && vocNodeAgeMs <= 50000);
+    const esp2Online = Boolean(vocIscNode.online && vocNodeAgeMs <= 50000) && (esp1Online ? esp2PowerOn : true);
 
     // Trạng thái ắc quy 12V từ FZ0430 #3 (ESP32 #2 GPIO 8)
     const hasRecentBatNode = esp2Online || (vocNodeAgeMs <= 120000);
@@ -1381,7 +1392,7 @@ export class FirebaseSolarService {
       timestamp: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
       rawTimestamp: tracking.lastUpdate || staticPanel.lastUpdate || now,
       system: {
-        online: isSystemOnline,
+        online: isSystemOnline || esp2Online,
         source: sourceStatus, // 'device' | 'mock' | 'unknown'
         isMock: sourceStatus === 'mock',
         connStatus: trkConnStatus,

@@ -57,8 +57,8 @@ export default function Header({
     system?.errors?.stepLossWarn ||
     system?.estop;
 
-  // Trạng thái kết nối chung
-  const isOnline = system?.online || (dataSource === 'firebase' && firebaseConnected);
+  // Trạng thái kết nối chung (dựa vào thiết bị thật ESP1/ESP2 đang online, không chỉ kết nối trình duyệt tới Firebase)
+  const isOnline = Boolean(system?.online || system?.esp1Online || system?.esp2Online);
 
   // Dữ liệu thời tiết hiện tại (được giữ theo yêu cầu người dùng)
   const currentTemp = weatherData?.current?.temp;
